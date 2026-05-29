@@ -1,0 +1,261 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet.heat';
+import { reportsAPI, predictionsAPI } from '../../services/api';
+import {
+  Box, Card, Typography, FormControlLabel, Switch, Chip, CircularProgress,
+  Divider, ToggleButton, ToggleButtonGroup,
+} from '@mui/material';
+import { Layers, FilterList, Whatshot, LocationOn, Warning, Visibility } from '@mui/icons-material';
+
+// Fix Leaflet default icon issue
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+});
+
+const severityColors = {
+  P1: '#DC2626', P2: '#D97706', P3: '#2563EB', P4: '#16A34A',
+};
+
+const createCustomIcon = (severity) => {
+  const color = severityColors[severity] || '#64748B';
+  return L.divIcon({
+    className: 'custom-marker',
+    html: `<div style="background:${color};width:14px;height:14px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 2px ${color}66;"></div>`,
+    iconSize: [14, 14],
+    iconAnchor: [7, 7],
+  });
+};
+
+const HeatmapLayer = ({ points }) => {
+  const map = useMap();
+  const heatRef = useRef(null);
+
+  useEffect(() => {
+    if (heatRef.current) {
+      map.removeLayer(heatRef.current);
+    }
+    if (points.length > 0) {
+      heatRef.current = L.heatLayer(points, {
+        radius: 35,
+        blur: 25,
+        maxZoom: 17,
+        gradient: { 0.2: '#16A34A', 0.5: '#D97706', 0.8: '#DC2626', 1.0: '#7F1D1D' }
+      }).addTo(map);
+    }
+
+    return () => {
+      if (heatRef.current) map.removeLayer(heatRef.current);
+    };
+  }, [points, map]);
+
+  return null;
+};
+
+const TacticalMapPage = () => {
+  const [reports, setReports] = useState([]);
+  const [hotspots, setHotspots] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showHeatmap, setShowHeatmap] = useState(true);
+  const [showIncidents, setShowIncidents] = useState(true);
+  const [showZones, setShowZones] = useState(true);
+  const [severityFilter, setSeverityFilter] = useState('all');
+
+  useEffect(() => {
+    const fetch = async () => {
+      try {
+        const [rRes, hRes] = await Promise.all([
+          reportsAPI.list({ limit: 200 }),
+          predictionsAPI.hotspots(),
+        ]);
+        setReports(rRes.data.reports);
+        setHotspots(hRes.data.hotspots);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetch();
+  }, []);
+
+  const filteredReports = severityFilter === 'all'
+    ? reports
+    : reports.filter(r => r.severity === severityFilter);
+
+  const heatPoints = filteredReports.map(r => {
+    const intensity = r.severity === 'P1' ? 1.0 : r.severity === 'P2' ? 0.7 : r.severity === 'P3' ? 0.4 : 0.2;
+    return [parseFloat(r.latitude), parseFloat(r.longitude), intensity];
+  });
+
+  return (
+    <Box>
+      {/* Header */}
+      <Box sx={{ mb: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <Box>
+          <Typography variant="h5" sx={{ fontWeight: 500 }}>Tactical map</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ letterSpacing: 1, textTransform: 'uppercase' }}>
+            Real-time geo-spatial intelligence · Mogadishu metropolitan area
+          </Typography>
+        </Box>
+      </Box>
+
+      <Box sx={{ display: 'flex', gap: 2, height: 'calc(100vh - 200px)' }}>
+        {/* Sidebar controls */}
+        <Card sx={{ width: 280, flexShrink: 0, p: 2, overflowY: 'auto' }}>
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 1.5 }}>
+            <Layers sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'middle' }} />
+            Map layers
+          </Typography>
+          <FormControlLabel
+            control={<Switch size="small" checked={showHeatmap} onChange={(e) => setShowHeatmap(e.target.checked)} />}
+            label={<Typography sx={{ fontSize: 12 }}>Heatmap density</Typography>}
+            sx={{ display: 'flex', mb: 0.5 }}
+          />
+          <FormControlLabel
+            control={<Switch size="small" checked={showIncidents} onChange={(e) => setShowIncidents(e.target.checked)} />}
+            label={<Typography sx={{ fontSize: 12 }}>Incident markers</Typography>}
+            sx={{ display: 'flex', mb: 0.5 }}
+          />
+          <FormControlLabel
+            control={<Switch size="small" checked={showZones} onChange={(e) => setShowZones(e.target.checked)} />}
+            label={<Typography sx={{ fontSize: 12 }}>Hotspot zones</Typography>}
+            sx={{ display: 'flex', mb: 2 }}
+          />
+
+          <Divider sx={{ mb: 2 }} />
+
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
+            <FilterList sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'middle' }} />
+            Severity filter
+          </Typography>
+          <ToggleButtonGroup
+            exclusive size="small" value={severityFilter} fullWidth
+            onChange={(e, val) => val && setSeverityFilter(val)}
+            sx={{ mb: 2, flexWrap: 'wrap', '& .MuiToggleButton-root': { fontSize: 10, py: 0.5, flex: '1 1 30%' } }}
+          >
+            <ToggleButton value="all">All</ToggleButton>
+            <ToggleButton value="P1" sx={{ '&.Mui-selected': { bgcolor: '#FEF2F2', color: '#991B1B' } }}>P1</ToggleButton>
+            <ToggleButton value="P2" sx={{ '&.Mui-selected': { bgcolor: '#FFF7ED', color: '#9A3412' } }}>P2</ToggleButton>
+            <ToggleButton value="P3" sx={{ '&.Mui-selected': { bgcolor: '#EFF6FF', color: '#1E40AF' } }}>P3</ToggleButton>
+            <ToggleButton value="P4" sx={{ '&.Mui-selected': { bgcolor: '#F0FDF4', color: '#166534' } }}>P4</ToggleButton>
+          </ToggleButtonGroup>
+
+          <Divider sx={{ mb: 2 }} />
+
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
+            <Visibility sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'middle' }} />
+            Showing
+          </Typography>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.8 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+              <span>Incidents:</span><strong>{filteredReports.length}</strong>
+            </Box>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+              <span>Hotspot zones:</span><strong>{hotspots.length}</strong>
+            </Box>
+          </Box>
+
+          <Divider sx={{ my: 2 }} />
+
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
+            Legend
+          </Typography>
+          {Object.entries(severityColors).map(([sev, color]) => (
+            <Box key={sev} sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+              <Box sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: color, border: '2px solid white', boxShadow: `0 0 0 1.5px ${color}66` }} />
+              <Typography sx={{ fontSize: 11 }}>
+                {sev} {sev === 'P1' ? 'Critical' : sev === 'P2' ? 'High' : sev === 'P3' ? 'Medium' : 'Low'}
+              </Typography>
+            </Box>
+          ))}
+        </Card>
+
+        {/* Map */}
+        <Card sx={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
+          {loading ? (
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+              <CircularProgress />
+            </Box>
+          ) : (
+            <MapContainer
+              center={[2.0469, 45.3182]} zoom={13} style={{ height: '100%', width: '100%' }}
+            >
+              <TileLayer
+                attribution='&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a> contributors'
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              />
+
+              {showHeatmap && heatPoints.length > 0 && <HeatmapLayer points={heatPoints} />}
+
+              {showZones && hotspots.map(h => (
+                <Circle
+                  key={h.id}
+                  center={[parseFloat(h.center_latitude), parseFloat(h.center_longitude)]}
+                  radius={h.radius_meters}
+                  pathOptions={{
+                    color: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',
+                    fillColor: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',
+                    fillOpacity: 0.1,
+                    weight: 2,
+                    dashArray: '5, 5',
+                  }}
+                >
+                  <Popup>
+                    <Box sx={{ minWidth: 180 }}>
+                      <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 0.5 }}>
+                        Hotspot {h.zone_code}
+                      </Typography>
+                      <Chip label={h.risk_level} size="small" sx={{
+                        bgcolor: h.risk_level === 'CRITICAL' ? '#FEF2F2' : h.risk_level === 'HIGH' ? '#FFF7ED' : '#EFF6FF',
+                        color: h.risk_level === 'CRITICAL' ? '#991B1B' : h.risk_level === 'HIGH' ? '#9A3412' : '#1E40AF',
+                        fontSize: 9, mb: 1,
+                      }} />
+                      <Typography variant="caption" display="block">{h.district_name}</Typography>
+                      <Typography variant="caption" display="block">Incidents: {h.incident_count}</Typography>
+                      <Typography variant="caption" display="block">Intensity: {h.intensity}/10</Typography>
+                    </Box>
+                  </Popup>
+                </Circle>
+              ))}
+
+              {showIncidents && filteredReports.map(r => (
+                <Marker
+                  key={r.id}
+                  position={[parseFloat(r.latitude), parseFloat(r.longitude)]}
+                  icon={createCustomIcon(r.severity)}
+                >
+                  <Popup>
+                    <Box sx={{ minWidth: 220 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+                        <Chip label={r.severity} size="small" sx={{
+                          bgcolor: r.severity === 'P1' ? '#FEF2F2' : r.severity === 'P2' ? '#FFF7ED' : r.severity === 'P3' ? '#EFF6FF' : '#F0FDF4',
+                          color: r.severity === 'P1' ? '#991B1B' : r.severity === 'P2' ? '#9A3412' : r.severity === 'P3' ? '#1E40AF' : '#166534',
+                          fontSize: 9, height: 16,
+                        }} />
+                        <Typography className="mono" sx={{ fontSize: 10 }}>{r.report_code}</Typography>
+                      </Box>
+                      <Typography sx={{ fontSize: 12, fontWeight: 600 }}>{r.crime_type_name}</Typography>
+                      <Typography variant="caption" display="block">📍 {r.district_name}{r.sector ? ` · ${r.sector}` : ''}</Typography>
+                      <Typography variant="caption" display="block">👤 {r.reported_by_name}</Typography>
+                      <Typography variant="caption" display="block">🕒 {new Date(r.occurred_at).toLocaleString()}</Typography>
+                      <Typography variant="caption" display="block" sx={{ mt: 0.5, fontStyle: 'italic' }}>
+                        Status: {r.status}
+                      </Typography>
+                    </Box>
+                  </Popup>
+                </Marker>
+              ))}
+            </MapContainer>
+          )}
+        </Card>
+      </Box>
+    </Box>
+  );
+};
+
+export default TacticalMapPage;

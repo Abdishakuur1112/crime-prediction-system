@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+*/node_modules/
+venv/
+*/venv/
+__pycache__/
+*/__pycache__/
+
+# Environment files
+.env
+*/.env
+!.env.example
+!*/.env.example
+
+# Build artifacts
+build/
+dist/
+*/build/
+*/dist/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-error.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Python
+*.pyc
+*.pyo
+*.egg-info/
+
+# Backend uploads
+uploads/

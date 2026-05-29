@@ -1,0 +1,212 @@
+const { pool } = require('../config/database');
+const { generateReportPDF } = require('../services/pdfService');
+
+/**
+ * Gather all report data (immediate + historical + prediction)
+ * Reuses the same queries as the analytics endpoints.
+ */
+async function gatherImmediate(districtId = null) {
+  const distFilter = districtId ? 'AND district_id = ?' : '';
+  const distFilterCr = districtId ? 'AND cr.district_id = ?' : '';
+  const p1 = districtId ? [districtId] : [];
+
+  const [counts] = await pool.query(`
+    SELECT
+      SUM(CASE WHEN status = 'open' AND reported_at >= NOW() - INTERVAL 1 HOUR THEN 1 ELSE 0 END) as new_last_hour,
+      SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) as awaiting,
+      SUM(CASE WHEN status IN ('dispatched', 'in_progress') THEN 1 ELSE 0 END) as in_progress,
+      SUM(CASE WHEN status = 'resolved' AND resolved_at >= NOW() - INTERVAL 1 DAY THEN 1 ELSE 0 END) as resolved_24h
+    FROM crime_reports
+    WHERE 1=1 ${distFilter}
+  `, p1);
+
+  const [active] = await pool.query(`
+    SELECT cr.id, cr.report_code, cr.severity, cr.status, cr.occurred_at,
+           COALESCE(ct.name, cr.crime_type_text) as crime_type_name,
+           d.name as district_name, u.full_name as reported_by_name
+    FROM crime_reports cr
+    LEFT JOIN crime_types ct ON cr.crime_type_id = ct.id
+    JOIN districts d ON cr.district_id = d.id
+    JOIN users u ON cr.reported_by = u.id
+    WHERE cr.status IN ('open', 'dispatched', 'in_progress') ${distFilterCr}
+    ORDER BY cr.occurred_at DESC
+    LIMIT 20
+  `, p1);
+
+  return { summary: counts[0], active_reports: active };
+}
+
+async function gatherHistorical(days = 30, districtId = null) {
+  const distFilter = districtId ? 'AND cr.district_id = ?' : '';
+  const distFilterNoCr = districtId ? 'AND district_id = ?' : '';
+  // params: days first, then optional districtId
+  const pp = districtId ? [days, districtId] : [days];
+
+  const [summary] = await pool.query(`
+    SELECT
+      COUNT(*) as total_incidents,
+      ROUND(SUM(CASE WHEN status IN ('resolved', 'closed') THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) as resolution_rate,
+      ROUND(AVG(TIMESTAMPDIFF(MINUTE, reported_at, COALESCE(resolved_at, NOW()))), 1) as avg_response_minutes
+    FROM crime_reports
+    WHERE occurred_at >= NOW() - INTERVAL ? DAY ${distFilterNoCr}
+  `, pp);
+
+  const [byType] = await pool.query(`
+    SELECT cr.crime_type_text as name, COUNT(cr.id) as count
+    FROM crime_reports cr
+    WHERE cr.occurred_at >= NOW() - INTERVAL ? DAY ${distFilter}
+    GROUP BY cr.crime_type_text
+    ORDER BY count DESC
+    LIMIT 7
+  `, pp);
+
+  const [byDistrict] = await pool.query(`
+    SELECT d.name, COUNT(cr.id) as count
+    FROM crime_reports cr
+    JOIN districts d ON cr.district_id = d.id
+    WHERE cr.occurred_at >= NOW() - INTERVAL ? DAY ${distFilter}
+    GROUP BY d.id
+    ORDER BY count DESC
+  `, pp);
+
+  const [daily] = await pool.query(`
+    SELECT DATE(occurred_at) as date, COUNT(*) as count
+    FROM crime_reports
+    WHERE occurred_at >= NOW() - INTERVAL ? DAY ${distFilterNoCr}
+    GROUP BY DATE(occurred_at)
+    ORDER BY date
+  `, pp);
+
+  return {
+    period_days: days,
+    summary: summary[0],
+    by_crime_type: byType,
+    by_district: byDistrict,
+    daily_trend: daily,
+  };
+}
+
+async function gatherPrediction(districtId = null) {
+  const distFilter = districtId ? 'AND p.district_id = ?' : '';
+  const pp = districtId ? [districtId] : [];
+
+  const [predictions] = await pool.query(`
+    SELECT p.*, d.name as district_name, ct.name as predicted_crime_type_name
+    FROM predictions p
+    JOIN districts d ON p.district_id = d.id
+    LEFT JOIN crime_types ct ON p.predicted_crime_type_id = ct.id
+    WHERE p.valid_until > NOW() ${distFilter}
+    ORDER BY p.risk_score DESC
+  `, pp);
+
+  if (predictions.length === 0) return null;
+
+  const recommendations = [];
+  predictions.forEach(p => {
+    if (p.risk_level === 'CRITICAL') {
+      recommendations.push({
+        level: 'critical',
+        message: `Deploy additional units to ${p.district_name} during ${p.peak_hour_start}:00-${p.peak_hour_end}:00 window.`,
+      });
+    } else if (p.risk_level === 'HIGH') {
+      recommendations.push({
+        level: 'high',
+        message: `Increase patrol frequency in ${p.district_name} (predicted: ${p.predicted_crime_type_name || 'multiple types'}).`,
+      });
+    } else if (p.risk_level === 'LOW') {
+      recommendations.push({
+        level: 'low',
+        message: `Maintain current coverage in ${p.district_name} - low risk forecast.`,
+      });
+    }
+  });
+
+  const totalPredicted = predictions.reduce((sum, p) => sum + Math.round(p.risk_score * 3), 0);
+  const avgConfidence = predictions.reduce((sum, p) => sum + parseFloat(p.confidence), 0) / predictions.length;
+  const criticalZones = predictions.filter(p => p.risk_level === 'CRITICAL').length;
+  const highZones = predictions.filter(p => p.risk_level === 'HIGH').length;
+
+  return {
+    forecast_hours: 72,
+    summary: {
+      predicted_incidents: totalPredicted,
+      avg_confidence: Math.round(avgConfidence * 10) / 10,
+      critical_zones: criticalZones,
+      high_zones: highZones,
+    },
+    predictions,
+    recommendations: recommendations.slice(0, 5),
+  };
+}
+
+/**
+ * GET /api/reports/export/pdf
+ * Generates and streams a full PDF report.
+ * Query: ?days=30  (optional, for historical period)
+ */
+const exportReportPDF = async (req, res) => {
+  try {
+    const days = parseInt(req.query.days || 30);
+
+    // Which report sections to include: immediate, historical, prediction, or all
+    const sectionParam = (req.query.sections || 'all').toLowerCase();
+    let sections;
+    if (sectionParam === 'all') {
+      sections = ['immediate', 'historical', 'prediction'];
+    } else {
+      sections = sectionParam.split(',').map(s => s.trim())
+        .filter(s => ['immediate', 'historical', 'prediction'].includes(s));
+      if (sections.length === 0) sections = ['immediate', 'historical', 'prediction'];
+    }
+
+    // Officers can only export their own district. Admins see everything.
+    const districtId = req.user.role === 'officer' ? req.user.district_id : null;
+
+    let scopeLabel = 'All Districts';
+    if (districtId) {
+      const [dRows] = await pool.query('SELECT name FROM districts WHERE id = ?', [districtId]);
+      scopeLabel = dRows.length > 0 ? `${dRows[0].name} District` : 'Your District';
+    }
+
+    // Only gather what's needed
+    const tasks = {
+      immediate: sections.includes('immediate') ? gatherImmediate(districtId) : Promise.resolve(null),
+      historical: sections.includes('historical') ? gatherHistorical(days, districtId) : Promise.resolve(null),
+      prediction: sections.includes('prediction') ? gatherPrediction(districtId) : Promise.resolve(null),
+    };
+    const [immediate, historical, prediction] = await Promise.all([
+      tasks.immediate, tasks.historical, tasks.prediction,
+    ]);
+
+    const data = {
+      generatedBy: `${req.user.full_name} (${req.user.service_id})`,
+      scopeLabel,
+      sections,
+      immediate,
+      historical,
+      prediction,
+    };
+
+    // Log the export action
+    await pool.query(
+      'INSERT INTO audit_logs (user_id, action, details) VALUES (?, ?, ?)',
+      [req.user.id, 'EXPORT_PDF', `Report PDF (${sections.join('+')}, ${days}-day, scope: ${scopeLabel})`]
+    );
+
+    const typeLabel = sections.length === 3 ? 'Full' :
+      sections.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join('-');
+    const safeScope = scopeLabel.replace(/\s+/g, '-');
+    const filename = `SPF-${typeLabel}-Report-${safeScope}-${new Date().toISOString().slice(0, 10)}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+
+    await generateReportPDF(data, res);
+  } catch (error) {
+    console.error('PDF export error:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, message: 'Failed to generate PDF report.' });
+    }
+  }
+};
+
+module.exports = { exportReportPDF };
