@@ -3,6 +3,9 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { Box, CircularProgress } from '@mui/material';
+import PublicReportPage from './pages/public/PublicReportPage';
+import TrackStatusPage from './pages/public/TrackStatusPage';
+import IncomingPublicReportsPage from './pages/officer/IncomingPublicReportsPage';
 
 import LoginPage from './pages/auth/LoginPage';
 import DashboardLayout from './components/layout/DashboardLayout';
@@ -57,6 +60,10 @@ function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<HomeRedirect />} />
+            {/* PUBLIC routes — no authentication */}
+<Route path="/report-crime" element={<PublicReportPage />} />
+<Route path="/track" element={<TrackStatusPage />} />
+<Route path="/track/:code" element={<TrackStatusPage />} />
             <Route path="/login" element={<LoginPage />} />
 
             {/* Admin + Super Admin routes */}
@@ -80,6 +87,8 @@ function App() {
             <Route path="/officer" element={<PrivateRoute><DashboardLayout /></PrivateRoute>}>
               <Route path="dashboard" element={<OfficerDashboard />} />
               <Route path="submit-report" element={<SubmitReportPage />} />
+              <Route path="incoming-reports" element={<IncomingPublicReportsPage />} />
+              <Route path="incoming-public-reports" element={<IncomingPublicReportsPage />} />
               <Route path="my-reports" element={<ReportsPage />} />
               <Route path="district-map" element={<TacticalMapPage />} />
               <Route path="alerts" element={<AlertsPage />} />

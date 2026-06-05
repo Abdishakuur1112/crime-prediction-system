@@ -1,0 +1,526 @@
+const { pool } = require('../config/database');
+const path = require('path');
+
+// ===========================================================
+// Helper: Generate unique submission code (CIV-2026-NNNN)
+// ===========================================================
+async function generateSubmissionCode() {
+  const year = new Date().getFullYear();
+  const [rows] = await pool.query(
+    "SELECT COUNT(*) AS count FROM civilian_reports WHERE submission_code LIKE ?",
+    [`CIV-${year}-%`]
+  );
+  const seq = (rows[0].count + 1).toString().padStart(4, '0');
+  return `CIV-${year}-${seq}`;
+}
+
+// ===========================================================
+// Helper: Strip PII for non-super-admin viewers
+// ===========================================================
+function stripPII(report, userRole) {
+  if (userRole === 'super_admin') return report;
+  const safe = { ...report };
+  safe.full_name = 'Anonymous citizen';
+  safe.phone = '[PROTECTED]';
+  safe.email = '[PROTECTED]';
+  safe.ip_address = null;
+  safe.user_agent = null;
+  return safe;
+}
+
+// ===========================================================
+// POST /api/public/submit-report  (public — no auth)
+// ===========================================================
+exports.submitReport = async (req, res) => {
+  try {
+    const {
+      full_name, phone, email,
+      crime_type, description, severity,
+      district_id, sector, latitude, longitude,
+      website_url, // honeypot — should always be empty
+    } = req.body;
+
+    // === Honeypot check ===
+    if (website_url && typeof website_url === 'string' && website_url.trim().length > 0) {
+      // Bot detected — silently reject
+      return res.json({
+        success: true,
+        submission_code: 'CIV-2026-0000',
+        message: 'Thank you for your submission.',
+      });
+    }
+
+    // === Validation ===
+    if (!full_name || !phone || !email || !crime_type || !description || !district_id || !latitude || !longitude) {
+      return res.status(400).json({
+        success: false,
+        message: 'All required fields must be provided (name, phone, email, crime type, description, district, location).',
+      });
+    }
+
+    const allowedSeverities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
+    const sev = allowedSeverities.includes(severity) ? severity : 'MEDIUM';
+
+    // === Generate code ===
+    const code = await generateSubmissionCode();
+
+    // === Photo path (if uploaded by multer) ===
+    const photoPath = req.file ? `/uploads/civilian/${req.file.filename}` : null;
+
+    // === Insert ===
+    const [result] = await pool.query(
+      `INSERT INTO civilian_reports (
+        submission_code, full_name, phone, email,
+        ip_address, user_agent,
+        crime_type, description, severity,
+        district_id, sector, latitude, longitude, photo_path
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        code, full_name, phone, email,
+        req.ip || req.connection?.remoteAddress || null,
+        req.headers?.['user-agent'] || null,
+        crime_type, description, sev,
+        district_id, sector || null, latitude, longitude, photoPath,
+      ]
+    );
+
+    // === Auto in-app welcome message ===
+    await pool.query(
+      `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_name, message)
+       VALUES (?, 'system', 'Somali Police Force',
+        'Mahadsanid! Warbixintaada waa la helay. Police-ka ayaa baadhi doona arrintan. Submission code: ${code}')`,
+      [result.insertId]
+    );
+
+    // === Real-time alert — only for CRITICAL/HIGH ===
+    const io = req.app.get('io');
+    if (io && (sev === 'CRITICAL' || sev === 'HIGH')) {
+      // Notify admins + officers in that district
+      io.to('admins').emit('civilian_critical_alert', {
+        submission_code: code,
+        severity: sev,
+        crime_type,
+        district_id,
+        message: `🚨 ${sev}: ${crime_type} reported by civilian (${code})`,
+      });
+    } else if (io) {
+      io.to('admins').emit('civilian_new_report', {
+        submission_code: code,
+        severity: sev,
+        message: `New public report: ${crime_type} (${code})`,
+      });
+    }
+
+    res.status(201).json({
+      success: true,
+      submission_code: code,
+      message: 'Mahadsanid! Warbixintaada waa la helay si guul leh.',
+    });
+  } catch (err) {
+    console.error('submitReport error:', err);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to submit report. Please try again.',
+    });
+  }
+};
+
+// ===========================================================
+// GET /api/public/track/:code  (public — no auth)
+// ===========================================================
+exports.trackStatus = async (req, res) => {
+  try {
+    const { code } = req.params;
+
+    const [rows] = await pool.query(
+      `SELECT
+        cr.submission_code, cr.crime_type, cr.description, cr.severity,
+        cr.status, cr.created_at, cr.resolved_at,
+        cr.feedback_satisfied, cr.feedback_text,
+        d.name AS district_name
+      FROM civilian_reports cr
+      LEFT JOIN districts d ON cr.district_id = d.id
+      WHERE cr.submission_code = ?`,
+      [code]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Submission code not found.',
+      });
+    }
+
+    const report = rows[0];
+
+    // Fetch messages
+    const [messages] = await pool.query(
+      `SELECT id, sender_type, sender_name, message, created_at
+       FROM civilian_messages
+       WHERE civilian_report_id = (SELECT id FROM civilian_reports WHERE submission_code = ?)
+       ORDER BY created_at ASC`,
+      [code]
+    );
+
+    res.json({
+      success: true,
+      report,
+      messages,
+    });
+  } catch (err) {
+    console.error('trackStatus error:', err);
+    res.status(500).json({ success: false, message: 'Failed to track status.' });
+  }
+};
+
+// ===========================================================
+// POST /api/public/feedback/:code  (public — civilian feedback)
+// ===========================================================
+exports.submitFeedback = async (req, res) => {
+  try {
+    const { code } = req.params;
+    const { satisfied, text } = req.body;
+
+    if (typeof satisfied !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        message: 'satisfied (true/false) is required.',
+      });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT id, status FROM civilian_reports WHERE submission_code = ?`,
+      [code]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Submission not found.' });
+    }
+
+    const report = rows[0];
+
+    if (report.status !== 'resolved') {
+      return res.status(400).json({
+        success: false,
+        message: 'Feedback can only be provided after the case is resolved.',
+      });
+    }
+
+    // Update feedback
+    const newStatus = satisfied ? 'resolved' : 'disputed';
+    await pool.query(
+      `UPDATE civilian_reports
+       SET feedback_satisfied = ?, feedback_text = ?, feedback_at = NOW(), status = ?
+       WHERE id = ?`,
+      [satisfied, text || null, newStatus, report.id]
+    );
+
+    // Add feedback message
+    await pool.query(
+      `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_name, message)
+       VALUES (?, 'civilian', 'You', ?)`,
+      [
+        report.id,
+        satisfied
+          ? `👍 Satisfied with resolution${text ? `: ${text}` : ''}`
+          : `👎 Issue still exists${text ? `: ${text}` : ''}`,
+      ]
+    );
+
+    // Alert admins if disputed
+    const io = req.app.get('io');
+    if (!satisfied && io) {
+      io.to('admins').emit('civilian_dispute', {
+        submission_code: code,
+        message: `Civilian disputed resolution of ${code}: ${text || 'No reason given'}`,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: satisfied
+        ? 'Mahadsanid! Feedback-kaaga waa la helay.'
+        : 'Feedback-kaaga waa la helay. Police-ku dib ayuu u eegi doona arrintan.',
+    });
+  } catch (err) {
+    console.error('submitFeedback error:', err);
+    res.status(500).json({ success: false, message: 'Failed to submit feedback.' });
+  }
+};
+
+// ===========================================================
+// GET /api/civilian-reports  (officer/admin/super_admin)
+// ===========================================================
+exports.listCivilianReports = async (req, res) => {
+  try {
+    const { status, district_id, severity } = req.query;
+    const conditions = [];
+    const params = [];
+
+    if (status) {
+      conditions.push('cr.status = ?');
+      params.push(status);
+    }
+    if (district_id) {
+      conditions.push('cr.district_id = ?');
+      params.push(district_id);
+    } else if (req.user.role === 'officer' && req.user.district_id) {
+      // Officers see only their district
+      conditions.push('cr.district_id = ?');
+      params.push(req.user.district_id);
+    }
+    if (severity) {
+      conditions.push('cr.severity = ?');
+      params.push(severity);
+    }
+
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const [rows] = await pool.query(
+      `SELECT cr.*, d.name AS district_name
+       FROM civilian_reports cr
+       LEFT JOIN districts d ON cr.district_id = d.id
+       ${where}
+       ORDER BY 
+         FIELD(cr.severity, 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'),
+         cr.created_at DESC
+       LIMIT 100`,
+      params
+    );
+
+    // Strip PII for non-super-admin viewers
+    const sanitized = rows.map(r => stripPII(r, req.user.role));
+
+    res.json({ success: true, count: sanitized.length, reports: sanitized });
+  } catch (err) {
+    console.error('listCivilianReports error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load reports.' });
+  }
+};
+
+// ===========================================================
+// GET /api/civilian-reports/:id  (officer/admin/super_admin)
+// ===========================================================
+exports.getCivilianReport = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const [rows] = await pool.query(
+      `SELECT cr.*, d.name AS district_name
+       FROM civilian_reports cr
+       LEFT JOIN districts d ON cr.district_id = d.id
+       WHERE cr.id = ?`,
+      [id]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+
+    const report = stripPII(rows[0], req.user.role);
+
+    // Messages
+    const [messages] = await pool.query(
+      `SELECT id, sender_type, sender_name, message, created_at
+       FROM civilian_messages
+       WHERE civilian_report_id = ?
+       ORDER BY created_at ASC`,
+      [id]
+    );
+
+    res.json({ success: true, report, messages });
+  } catch (err) {
+    console.error('getCivilianReport error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load report.' });
+  }
+};
+
+// ===========================================================
+// POST /api/civilian-reports/:id/accept  (officer files official report)
+// ===========================================================
+exports.acceptCivilianReport = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const [rows] = await pool.query(
+      `SELECT * FROM civilian_reports WHERE id = ?`,
+      [id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+    const cr = rows[0];
+
+    if (cr.status !== 'pending') {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot accept — already ${cr.status}.`,
+      });
+    }
+
+    // ===== Map civilian severity to officer P1-P4 system =====
+    const severityMap = {
+      CRITICAL: 'P1',
+      HIGH: 'P2',
+      MEDIUM: 'P3',
+      LOW: 'P4',
+    };
+    const officerSeverity = severityMap[cr.severity] || 'P3';
+
+    // ===== Generate unique report_code (RPT-YYYY-NNNN) =====
+    const year = new Date().getFullYear();
+    const [seqRows] = await pool.query(
+      "SELECT COUNT(*) AS count FROM crime_reports WHERE report_code LIKE ?",
+      [`RPT-${year}-%`]
+    );
+    const reportCode = `RPT-${year}-${(seqRows[0].count + 1).toString().padStart(4, '0')}`;
+
+    // ===== Insert into crime_reports (official record) =====
+    const description = `[CIVILIAN REPORT ${cr.submission_code}] ${cr.description}`;
+    const [insertResult] = await pool.query(
+      `INSERT INTO crime_reports (
+        report_code, reported_by, crime_type_text, district_id, sector,
+        latitude, longitude, description, severity, status,
+        occurred_at, source, civilian_report_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, 'civilian', ?)`,
+      [
+        reportCode, req.user.id, cr.crime_type, cr.district_id,
+        cr.sector || 'Not specified',
+        cr.latitude, cr.longitude, description, officerSeverity,
+        cr.created_at, id,
+      ]
+    );
+
+    // ===== Update civilian_reports linking to official report =====
+    await pool.query(
+      `UPDATE civilian_reports 
+       SET status='assigned', assigned_officer_id=?, crime_report_id=?
+       WHERE id=?`,
+      [req.user.id, insertResult.insertId, id]
+    );
+
+    // ===== Status message to civilian =====
+    await pool.query(
+      `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
+       VALUES (?, 'system', ?, 'Somali Police Force', ?)`,
+      [id, req.user.id, `Booliska ayaa hadda baadhayo arrintaada. Official report code: ${reportCode}`]
+    );
+
+    // ===== Real-time alert to admins =====
+    const io = req.app.get('io');
+    if (io) {
+      io.to('admins').emit('new_report', {
+        report: { id: insertResult.insertId, report_code: reportCode, severity: officerSeverity },
+        message: `Civilian report accepted: ${reportCode} (was ${cr.submission_code})`,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Report accepted and filed as official report.',
+      report_code: reportCode,
+    });
+  } catch (err) {
+    console.error('acceptCivilianReport error:', err);
+    res.status(500).json({ success: false, message: 'Failed to accept: ' + err.message });
+  }
+};
+
+// ===========================================================
+// POST /api/civilian-reports/:id/reject  (officer rejects spam)
+// ===========================================================
+exports.rejectCivilianReport = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { reason } = req.body;
+
+    await pool.query(
+      `UPDATE civilian_reports SET status='rejected', rejected_reason=? WHERE id=?`,
+      [reason || 'No reason given', id]
+    );
+
+    await pool.query(
+      `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
+       VALUES (?, 'system', ?, 'Somali Police Force', ?)`,
+      [id, req.user.id, `Warbixintaada lama qaadi karo. Sabab: ${reason || 'Not provided'}`]
+    );
+
+    res.json({ success: true, message: 'Report rejected.' });
+  } catch (err) {
+    console.error('rejectCivilianReport error:', err);
+    res.status(500).json({ success: false, message: 'Failed to reject.' });
+  }
+};
+
+// ===========================================================
+// POST /api/civilian-reports/:id/resolve  (officer/admin marks resolved)
+// ===========================================================
+exports.resolveCivilianReport = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { notes } = req.body;
+
+    // Get the civilian report (to find linked crime_report_id)
+    const [crRows] = await pool.query(
+      `SELECT crime_report_id FROM civilian_reports WHERE id = ?`,
+      [id]
+    );
+    const linkedCrimeReportId = crRows[0]?.crime_report_id;
+
+    // Update civilian report
+    await pool.query(
+      `UPDATE civilian_reports SET status='resolved', resolved_at=NOW() WHERE id=?`,
+      [id]
+    );
+
+    // ===== Sync to crime_reports if linked =====
+    if (linkedCrimeReportId) {
+      await pool.query(
+        `UPDATE crime_reports
+         SET status='resolved', resolved_at=NOW(), resolved_by=?, resolution_notes=?
+         WHERE id=?`,
+        [req.user.id, notes || 'Resolved via civilian report workflow', linkedCrimeReportId]
+      );
+    }
+
+    await pool.query(
+      `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
+       VALUES (?, 'police', ?, ?, ?)`,
+      [
+        id,
+        req.user.id,
+        req.user.full_name,
+        `Shaqada waa la qabtay. Mahadsanid waqtigaaga!${notes ? ' ' + notes : ''}`,
+      ]
+    );
+
+    res.json({ success: true, message: 'Report resolved.' });
+  } catch (err) {
+    console.error('resolveCivilianReport error:', err);
+    res.status(500).json({ success: false, message: 'Failed to resolve.' });
+  }
+};
+
+// ===========================================================
+// GET /api/super-admin/civilian/:id/pii  (super_admin only — view PII)
+// ===========================================================
+exports.getCivilianPII = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const [rows] = await pool.query(
+      `SELECT id, submission_code, full_name, phone, email, ip_address, user_agent, created_at
+       FROM civilian_reports WHERE id = ?`,
+      [id]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+
+    res.json({ success: true, pii: rows[0] });
+  } catch (err) {
+    console.error('getCivilianPII error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load PII.' });
+  }
+};

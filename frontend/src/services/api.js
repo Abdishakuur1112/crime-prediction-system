@@ -109,5 +109,14 @@ export const ordersAPI = {
   reply: (id, reply_status, reply_message) =>
     api.post(`/orders/${id}/reply`, { reply_status, reply_message }),
 };
+// ===== CIVILIAN REPORTS (officer/admin/super_admin) =====
+export const civilianReportsAPI = {
+  list: (params) => api.get('/civilian-reports', { params }),
+  get: (id) => api.get(`/civilian-reports/${id}`),
+  accept: (id) => api.post(`/civilian-reports/${id}/accept`),
+  reject: (id, reason) => api.post(`/civilian-reports/${id}/reject`, { reason }),
+  resolve: (id, notes) => api.post(`/civilian-reports/${id}/resolve`, { notes }),
+  getPII: (id) => api.get(`/civilian-reports/${id}/pii`),
+};
 
 export default api;

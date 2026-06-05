@@ -66,6 +66,7 @@ const officerMenu = [
     { label: 'Alerts', icon: <NotificationsActive />, path: '/officer/alerts' },
     { label: 'Orders', icon: <Inbox />, path: '/officer/orders', badgeKey: 'orders' },
     { label: 'Messages', icon: <Forum />, path: '/officer/messages' },
+    { label: 'Incoming Reports', icon: <Inbox />, path: '/officer/incoming-reports' },
     { label: 'Settings', icon: <Settings />, path: '/officer/settings' },
   ]},
 ];
