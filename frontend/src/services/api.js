@@ -1,24 +1,28 @@
 import axios from 'axios';
 
-const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000';
+const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 
 const api = axios.create({
-  baseURL: `${API_URL}/api`,
-  headers: { 'Content-Type': 'application/json' }
+  baseURL: API_URL,
+  timeout: 30000,
 });
 
-// Attach token to every request
+// Attach token
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
-// Handle 401 globally
+// Handle auth errors globally — auto-logout on expired/invalid token
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    const status = err.response?.status;
+    const isAuthError = status === 401 ||
+      (status === 403 && /token|expired|invalid|jwt/i.test(err.response?.data?.message || ''));
+
+    if (isAuthError) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       if (window.location.pathname !== '/login') {
@@ -33,12 +37,11 @@ api.interceptors.response.use(
 export const authAPI = {
   login: (email, password) => api.post('/auth/login', { email, password }),
   me: () => api.get('/auth/me'),
-  logout: () => api.post('/auth/logout'),
 };
 
-// ===== USERS (admin only) =====
+// ===== USERS (admin) =====
 export const usersAPI = {
-  list: (params) => api.get('/users', { params }),
+  list: () => api.get('/users'),
   get: (id) => api.get(`/users/${id}`),
   create: (data) => api.post('/users', data),
   update: (id, data) => api.put(`/users/${id}`, data),
@@ -50,12 +53,13 @@ export const reportsAPI = {
   list: (params) => api.get('/reports', { params }),
   get: (id) => api.get(`/reports/${id}`),
   create: (data) => api.post('/reports', data),
-  updateStatus: (id, status) => api.put(`/reports/${id}/status`, { status }),
+  updateStatus: (id, status, resolution_notes) =>
+    api.put(`/reports/${id}/status`, { status, resolution_notes }),
   getCrimeTypes: () => api.get('/reports/meta/types'),
   getDistricts: () => api.get('/reports/meta/districts'),
 };
 
-// ===== PREDICTIONS =====
+// ===== PREDICTIONS / ANALYTICS =====
 export const predictionsAPI = {
   riskLevels: () => api.get('/predictions/risk-levels'),
   hotspots: () => api.get('/predictions/hotspots'),
@@ -64,9 +68,9 @@ export const predictionsAPI = {
   run: () => api.post('/predictions/run'),
 };
 
-// ===== ANALYTICS =====
 export const analyticsAPI = {
   dashboard: () => api.get('/analytics/dashboard'),
+  officerDashboard: () => api.get('/analytics/officer-dashboard'),
   immediate: () => api.get('/analytics/immediate'),
   historical: (days = 30) => api.get('/analytics/historical', { params: { days } }),
   prediction: () => api.get('/analytics/prediction'),
@@ -81,6 +85,29 @@ export const alertsAPI = {
   list: (params) => api.get('/alerts', { params }),
   markRead: (id) => api.put(`/alerts/${id}/read`),
   markAllRead: () => api.put('/alerts/read-all'),
+};
+
+// ===== CHAT =====
+export const chatAPI = {
+  list: (params) => api.get('/chat/messages', { params }),
+  send: (message) => api.post('/chat/messages', { message }),
+};
+
+// ===== USER SELF-SERVICE =====
+export const meAPI = {
+  updateProfile: (data) => api.put('/users/me', data),
+  changePassword: (current_password, new_password) =>
+    api.put('/users/me/password', { current_password, new_password }),
+};
+
+// ===== ORDERS (admin sends, officer receives & replies) =====
+export const ordersAPI = {
+  list: () => api.get('/orders'),
+  get: (id) => api.get(`/orders/${id}`),
+  send: (data) => api.post('/orders', data),
+  markRead: (id) => api.post(`/orders/${id}/read`),
+  reply: (id, reply_status, reply_message) =>
+    api.post(`/orders/${id}/reply`, { reply_status, reply_message }),
 };
 
 export default api;

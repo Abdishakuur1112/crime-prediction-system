@@ -1,0 +1,41 @@
+// ===================================================================
+// PATCH FOR backend/services/pdfService.js  (v15 — SPF branding)
+//
+// PDF generation hadda waxay isticmaashaa qiyaas ku ah midabka SPF.
+// Aan u sax-gareeyo midabkii saxda ahaa.
+//
+// File-ka gudihiisa, raadi line:
+//
+//     const PRIMARY = '#103B70';
+//
+// ama
+//
+//     primaryColor = '#103B70'
+//
+// Bedel labadaba si ay ula mid yihiin midabkii cusub:
+//
+//     const PRIMARY = '#1B3A6B';
+//
+// Kadib raadi (haddii uu jiro):
+//
+//     const ACCENT = '...';
+//
+// Ku dar ama bedel:
+//
+//     const ACCENT = '#C9A961';   // SPF Gold
+//
+// Logo-ga PDF-ka:
+// backend\assets\spf_logo.png horeyba u jiraa. Aniga ayaan ku siiyay
+// logada cusub si aad u beddelin lahayd. KALIYA beddel file-kaas.
+//
+// ===================================================================
+
+// SIDOO KALE — haddii aad rabto in laguu noqdo asalka:
+//
+// SPF_COLORS = {
+//   navy:      '#1B3A6B',  // Primary navy from logo
+//   navyDark:  '#0F2547',  // Headers/footers
+//   navyDeep:  '#08172E',  // Deep accents
+//   gold:      '#C9A961',  // Accent / dividers / chip
+//   goldLight: '#E8C988',  // Hover/lighter accents
+// };

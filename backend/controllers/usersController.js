@@ -177,4 +177,87 @@ const deleteUser = async (req, res) => {
   }
 };
 
-module.exports = { listUsers, getUser, createUser, updateUser, deleteUser };
+/**
+ * PUT /api/users/me
+ * Update own profile (name + phone). Officers and admins both allowed.
+ */
+const updateProfile = async (req, res) => {
+  try {
+    const { full_name, phone } = req.body;
+
+    if (!full_name || !full_name.trim()) {
+      return res.status(400).json({ success: false, message: 'Full name is required.' });
+    }
+
+    await pool.query(
+      'UPDATE users SET full_name = ?, phone = ? WHERE id = ?',
+      [full_name.trim(), phone ? phone.trim() : null, req.user.id]
+    );
+
+    await pool.query(
+      'INSERT INTO audit_logs (user_id, action, details) VALUES (?, ?, ?)',
+      [req.user.id, 'UPDATE_PROFILE', 'Updated own profile']
+    );
+
+    const [rows] = await pool.query(
+      'SELECT id, service_id, full_name, email, phone, role, rank, district_id FROM users WHERE id = ?',
+      [req.user.id]
+    );
+
+    res.json({ success: true, message: 'Profile updated successfully.', user: rows[0] });
+  } catch (error) {
+    console.error('Update profile error:', error);
+    res.status(500).json({ success: false, message: 'Failed to update profile.' });
+  }
+};
+
+/**
+ * PUT /api/users/me/password
+ * Change own password. Requires current password.
+ */
+const changePassword = async (req, res) => {
+  try {
+    const { current_password, new_password } = req.body;
+
+    if (!current_password || !new_password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Both current and new password are required.'
+      });
+    }
+    if (new_password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be at least 8 characters.'
+      });
+    }
+
+    const [rows] = await pool.query(
+      'SELECT password_hash FROM users WHERE id = ?',
+      [req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const isMatch = await bcrypt.compare(current_password, rows[0].password_hash);
+    if (!isMatch) {
+      return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+    }
+
+    const newHash = await bcrypt.hash(new_password, 10);
+    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, req.user.id]);
+
+    await pool.query(
+      'INSERT INTO audit_logs (user_id, action, details) VALUES (?, ?, ?)',
+      [req.user.id, 'CHANGE_PASSWORD', 'Changed own password']
+    );
+
+    res.json({ success: true, message: 'Password changed successfully.' });
+  } catch (error) {
+    console.error('Change password error:', error);
+    res.status(500).json({ success: false, message: 'Failed to change password.' });
+  }
+};
+
+module.exports = { listUsers, getUser, createUser, updateUser, deleteUser, updateProfile, changePassword };

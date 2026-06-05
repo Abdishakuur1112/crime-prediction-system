@@ -1,19 +1,28 @@
 import React, { useState, useEffect } from 'react';
-import { alertsAPI } from '../services/api';
+import { alertsAPI, reportsAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import {
   Box, Card, Typography, List, ListItem, ListItemText, Divider, Chip,
   Button, CircularProgress, IconButton, Tooltip, ToggleButtonGroup, ToggleButton,
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField, Alert,
 } from '@mui/material';
 import {
-  NotificationsActive, Whatshot, Warning, Refresh, DoneAll, CheckCircle,
-  FiberManualRecord,
+  NotificationsActive, Whatshot, Warning, Refresh, DoneAll, CheckCircle, Schedule,
+  FiberManualRecord, Edit,
 } from '@mui/icons-material';
 
 const AlertsPage = () => {
+  const { isAdmin } = useAuth();
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
   const [unreadCount, setUnreadCount] = useState(0);
+
+  // Inline verification dialog state (admin clicking a pending_review alert)
+  const [reviewDialog, setReviewDialog] = useState({ open: false, alert: null });
+  const [decision, setDecision] = useState('resolved');
+  const [notes, setNotes] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const fetchAlerts = async () => {
     setLoading(true);
@@ -51,6 +60,40 @@ const AlertsPage = () => {
     }
   };
 
+  // When admin clicks a pending_review alert, open the verify dialog inline
+  const handleAlertClick = (alert) => {
+    if (isAdmin && alert.category === 'pending_review' && alert.crime_report_id) {
+      setReviewDialog({ open: true, alert });
+      setDecision('resolved');
+      setNotes('');
+      // Mark as read immediately
+      if (alert.is_read === 0 || alert.is_read === false) {
+        handleMarkRead(alert.id);
+      }
+    } else if (alert.is_read === 0 || alert.is_read === false) {
+      handleMarkRead(alert.id);
+    }
+  };
+
+  const closeReview = () => {
+    setReviewDialog({ open: false, alert: null });
+    setNotes('');
+  };
+
+  const submitReview = async () => {
+    if (!reviewDialog.alert?.crime_report_id) return;
+    setSubmitting(true);
+    try {
+      await reportsAPI.updateStatus(reviewDialog.alert.crime_report_id, decision, notes);
+      closeReview();
+      await fetchAlerts();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to update status.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const timeAgo = (date) => {
     const diff = (Date.now() - new Date(date)) / 1000;
     if (diff < 60) return 'just now';
@@ -65,6 +108,9 @@ const AlertsPage = () => {
     }
     if (category === 'critical') {
       return { icon: <Warning />, bg: '#FEF2F2', color: '#991B1B', label: 'P1 CRITICAL' };
+    }
+    if (category === 'pending_review') {
+      return { icon: <Schedule />, bg: '#FEF9C3', color: '#854D0E', label: 'PENDING REVIEW' };
     }
     return { icon: <NotificationsActive />, bg: '#EFF6FF', color: '#1E40AF', label: 'INFO' };
   };
@@ -108,6 +154,9 @@ const AlertsPage = () => {
           <ToggleButton value="cluster" sx={{ '&.Mui-selected': { bgcolor: '#FFF7ED', color: '#9A3412' } }}>
             Clusters
           </ToggleButton>
+          <ToggleButton value="pending_review" sx={{ '&.Mui-selected': { bgcolor: '#FEF9C3', color: '#854D0E' } }}>
+            Pending review
+          </ToggleButton>
         </ToggleButtonGroup>
       </Box>
 
@@ -130,10 +179,10 @@ const AlertsPage = () => {
                   sx={{
                     py: 1.8, px: 2,
                     bgcolor: isUnread ? 'action.hover' : 'transparent',
-                    cursor: isUnread ? 'pointer' : 'default',
+                    cursor: (isUnread || (isAdmin && a.category === 'pending_review')) ? 'pointer' : 'default',
                     '&:hover': { bgcolor: 'action.hover' },
                   }}
-                  onClick={() => isUnread && handleMarkRead(a.id)}
+                  onClick={() => handleAlertClick(a)}
                 >
                   <Box sx={{
                     width: 38, height: 38, borderRadius: 1, mr: 2, flexShrink: 0,
@@ -163,11 +212,23 @@ const AlertsPage = () => {
                       </Typography>
                     }
                   />
-                  <Typography variant="caption" sx={{
-                    fontSize: 10, color: 'text.secondary', whiteSpace: 'nowrap', ml: 1, alignSelf: 'flex-start',
-                  }}>
-                    {timeAgo(a.created_at)}
-                  </Typography>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 0.6, ml: 1 }}>
+                    <Typography variant="caption" sx={{ fontSize: 10, color: 'text.secondary', whiteSpace: 'nowrap' }}>
+                      {timeAgo(a.created_at)}
+                    </Typography>
+                    {isAdmin && a.category === 'pending_review' && (
+                      <Chip
+                        label="Review"
+                        size="small"
+                        icon={<Edit sx={{ fontSize: 11 }} />}
+                        sx={{
+                          bgcolor: '#FEF9C3', color: '#854D0E',
+                          fontSize: 9, height: 18, fontWeight: 600,
+                          '& .MuiChip-icon': { color: '#854D0E', ml: 0.5 },
+                        }}
+                      />
+                    )}
+                  </Box>
                 </ListItem>
               </React.Fragment>
             );
@@ -177,9 +238,84 @@ const AlertsPage = () => {
 
       {alerts.some(a => a.is_read === 0 || a.is_read === false) && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, textAlign: 'center' }}>
-          Tap an unread alert to mark it as read
+          {isAdmin
+            ? 'Tap an alert to mark as read · Tap "Review" alerts to verify them'
+            : 'Tap an unread alert to mark it as read'}
         </Typography>
       )}
+
+      {/* ===== INLINE VERIFICATION DIALOG ===== */}
+      <Dialog open={reviewDialog.open} onClose={closeReview} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ pb: 1 }}>
+          <Typography variant="h6" sx={{ fontWeight: 500 }}>Verify Resolution</Typography>
+          {reviewDialog.alert && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+              {reviewDialog.alert.report_code && (
+                <span className="mono">{reviewDialog.alert.report_code} · </span>
+              )}
+              An officer has marked this incident as resolved
+            </Typography>
+          )}
+        </DialogTitle>
+        <DialogContent sx={{ pt: 2 }}>
+          <Alert severity="warning" icon={<Schedule />} sx={{ mb: 2 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 500 }}>
+              Awaiting your verification
+            </Typography>
+            <Typography variant="caption">
+              {reviewDialog.alert?.message}
+            </Typography>
+          </Alert>
+
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
+            Decision
+          </Typography>
+          <ToggleButtonGroup
+            exclusive size="small" fullWidth value={decision}
+            onChange={(e, val) => val && setDecision(val)}
+            sx={{ mb: 2, '& .MuiToggleButton-root': { flex: 1, py: 1, fontSize: 12 } }}
+          >
+            <ToggleButton value="in_progress" sx={{
+              '&.Mui-selected': { bgcolor: '#FEF2F2', color: '#991B1B' }
+            }}>
+              <Edit sx={{ fontSize: 14, mr: 0.5 }} />
+              Reject — needs more work
+            </ToggleButton>
+            <ToggleButton value="resolved" sx={{
+              '&.Mui-selected': { bgcolor: '#F0FDF4', color: '#166534' }
+            }}>
+              <CheckCircle sx={{ fontSize: 14, mr: 0.5 }} />
+              Approve & Resolve
+            </ToggleButton>
+          </ToggleButtonGroup>
+
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>
+            Verification notes (optional)
+          </Typography>
+          <TextField
+            fullWidth multiline rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder={decision === 'in_progress'
+              ? 'Why is more work needed? (e.g. Need more evidence, witness statement missing)'
+              : 'Add any verification notes...'}
+            inputProps={{ maxLength: 500 }}
+            helperText={`${notes.length} / 500 characters`}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={closeReview} disabled={submitting}>Cancel</Button>
+          <Button
+            variant="contained"
+            color={decision === 'in_progress' ? 'error' : 'primary'}
+            onClick={submitReview}
+            disabled={submitting}
+            startIcon={submitting ? <CircularProgress size={14} color="inherit" /> : <CheckCircle />}
+          >
+            {submitting ? 'Submitting...' : decision === 'resolved' ? 'Approve' : 'Reject'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

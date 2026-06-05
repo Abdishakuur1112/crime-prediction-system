@@ -1,19 +1,24 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { getSocket } from '../../services/socket';
-import { alertsAPI } from '../../services/api';
+import { alertsAPI, ordersAPI } from '../../services/api';
 import {
   Box, Drawer, AppBar, Toolbar, Typography, List, ListItem, ListItemButton,
   ListItemIcon, ListItemText, Avatar, IconButton, Badge, Tooltip, ToggleButtonGroup,
-  ToggleButton, Divider, Snackbar, Alert, Button
+  ToggleButton, Snackbar, Alert,
 } from '@mui/material';
 import {
-  Shield, Dashboard, Description, Map, NotificationsActive, Psychology,
-  BarChart, People, Settings, LightMode, DarkMode, Notifications, Logout,
-  AddCircle, MyLocation,
+  Dashboard, Description, Map, NotificationsActive, Psychology,
+  People, Settings, LightMode, DarkMode, Notifications, Logout,
+  AddCircle, Forum, Campaign, Inbox,
 } from '@mui/icons-material';
+
+// SPF brand colors
+const SPF_NAVY = '#1B3A6B';
+const SPF_NAVY_DARK = '#0F2547';
+const SPF_GOLD = '#C9A961';
 
 const DRAWER_WIDTH = 220;
 
@@ -27,8 +32,13 @@ const adminMenu = [
     { label: 'AI predictions', icon: <Psychology />, path: '/admin/ai-predictions' },
     { label: 'Alerts', icon: <NotificationsActive />, path: '/admin/alerts' },
   ]},
+  { section: 'Communication', items: [
+    { label: 'Send Order', icon: <Campaign />, path: '/admin/send-order' },
+    { label: 'Messages', icon: <Forum />, path: '/admin/messages' },
+  ]},
   { section: 'Administration', items: [
     { label: 'Personnel', icon: <People />, path: '/admin/personnel' },
+    { label: 'Settings', icon: <Settings />, path: '/admin/settings' },
   ]},
 ];
 
@@ -39,6 +49,9 @@ const officerMenu = [
     { label: 'My reports', icon: <Description />, path: '/officer/my-reports' },
     { label: 'District map', icon: <Map />, path: '/officer/district-map' },
     { label: 'Alerts', icon: <NotificationsActive />, path: '/officer/alerts' },
+    { label: 'Orders', icon: <Inbox />, path: '/officer/orders', badgeKey: 'orders' },
+    { label: 'Messages', icon: <Forum />, path: '/officer/messages' },
+    { label: 'Settings', icon: <Settings />, path: '/officer/settings' },
   ]},
 ];
 
@@ -48,120 +61,98 @@ const DashboardLayout = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadOrders, setUnreadOrders] = useState(0);
   const [snackbar, setSnackbar] = useState(null);
-  const [alarmActive, setAlarmActive] = useState(false);
-
-  // Web Audio refs for the alarm sound
-  const audioCtxRef = useRef(null);
-  const alarmTimerRef = useRef(null);
-  const alarmStopRef = useRef(null);
 
   const menu = isAdmin ? adminMenu : officerMenu;
-
-  /**
-   * Play a repeating two-tone alarm beep.
-   * Auto-stops after 60 seconds (1 minute), per requirements.
-   */
-  const playAlarm = () => {
-    try {
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') ctx.resume();
-
-      setAlarmActive(true);
-      let stopped = false;
-
-      const beep = () => {
-        if (stopped) return;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(880, ctx.currentTime);
-        osc.frequency.setValueAtTime(660, ctx.currentTime + 0.25);
-        gain.gain.setValueAtTime(0.25, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
-        osc.start(ctx.currentTime);
-        osc.stop(ctx.currentTime + 0.5);
-      };
-
-      // Beep immediately, then every 1.2 seconds
-      beep();
-      const interval = setInterval(beep, 1200);
-
-      // Function to stop the alarm
-      const stop = () => {
-        stopped = true;
-        clearInterval(interval);
-        setAlarmActive(false);
-      };
-      alarmStopRef.current = stop;
-
-      // Clear any previous auto-stop timer, set a fresh 60s timer
-      if (alarmTimerRef.current) clearTimeout(alarmTimerRef.current);
-      alarmTimerRef.current = setTimeout(stop, 60000);
-    } catch (err) {
-      console.warn('Could not play alarm sound:', err.message);
-    }
-  };
-
-  const stopAlarm = () => {
-    if (alarmStopRef.current) alarmStopRef.current();
-    if (alarmTimerRef.current) clearTimeout(alarmTimerRef.current);
-  };
+  const badgeCounts = { orders: unreadOrders };
 
   useEffect(() => {
-    const fetchAlerts = async () => {
+    const fetchCounts = async () => {
       try {
         const res = await alertsAPI.list({ limit: 1 });
         setUnreadCount(res.data.unread_count || 0);
       } catch {}
+      if (!isAdmin) {
+        try {
+          const r = await ordersAPI.list();
+          setUnreadOrders(r.data.unread_count || 0);
+        } catch {}
+      }
     };
-    fetchAlerts();
-    const interval = setInterval(fetchAlerts, 30000);
+    fetchCounts();
+    const interval = setInterval(fetchCounts, 30000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (location.pathname === '/officer/orders') {
+      ordersAPI.list().then(r => setUnreadOrders(r.data.unread_count || 0)).catch(() => {});
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
 
-    // P1 Critical alert — red snackbar + alarm sound
+    const handleNewReport = (data) => {
+      setUnreadCount(c => c + 1);
+      setSnackbar({
+        severity: data.report?.severity === 'P1' ? 'error' : 'warning',
+        message: data.message,
+      });
+    };
     const handleCriticalAlert = (data) => {
       setUnreadCount(c => c + 1);
-      setSnackbar({
-        severity: 'error',
-        message: data.message,
-      });
-      if (data.sound) playAlarm();
+      setSnackbar({ severity: 'error', message: data.message || 'Critical alert' });
     };
-
-    // Crime cluster alert — orange snackbar + alarm sound (admins only get sound)
     const handleClusterAlert = (data) => {
       setUnreadCount(c => c + 1);
-      setSnackbar({
-        severity: 'warning',
-        message: data.message,
-      });
-      if (data.sound) playAlarm();
+      setSnackbar({ severity: 'warning', message: data.message || 'Crime cluster detected' });
     };
-
-    // Non-critical report stored — silent, just bump the badge
-    const handleReportStored = () => {
+    const handlePendingReview = (data) => {
       setUnreadCount(c => c + 1);
+      setSnackbar({
+        severity: 'info',
+        message: data.message ||
+          `${data.officer_name} marked ${data.report_code} as resolved. Please verify.`,
+      });
+    };
+    const handleNewOrder = (data) => {
+      setUnreadOrders(c => c + 1);
+      setSnackbar({
+        severity: data.priority === 'urgent' ? 'error' : 'info',
+        message: data.priority === 'urgent'
+          ? `🚨 URGENT order from ${data.from}: ${data.subject}`
+          : `New order from ${data.from}: ${data.subject}`,
+      });
+    };
+    const handleOrderReply = (data) => {
+      const labelMap = {
+        yes_sir: '✅ Yes Sir',
+        acknowledged: '👍 Acknowledged',
+        need_info: '❓ Needs more info',
+      };
+      setSnackbar({
+        severity: data.reply_status === 'need_info' ? 'warning' : 'success',
+        message: `${data.officer_name} → ${labelMap[data.reply_status] || data.reply_status}: ${data.order_subject}`,
+      });
     };
 
+    socket.on('new_report', handleNewReport);
     socket.on('critical_alert', handleCriticalAlert);
     socket.on('cluster_alert', handleClusterAlert);
-    socket.on('report_stored', handleReportStored);
+    socket.on('pending_review_alert', handlePendingReview);
+    socket.on('new_order', handleNewOrder);
+    socket.on('order_reply', handleOrderReply);
 
     return () => {
+      socket.off('new_report', handleNewReport);
       socket.off('critical_alert', handleCriticalAlert);
       socket.off('cluster_alert', handleClusterAlert);
-      socket.off('report_stored', handleReportStored);
+      socket.off('pending_review_alert', handlePendingReview);
+      socket.off('new_order', handleNewOrder);
+      socket.off('order_reply', handleOrderReply);
     };
   }, []);
 
@@ -170,18 +161,20 @@ const DashboardLayout = () => {
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
-      {/* Top status bar */}
+      {/* Top "classified" bar */}
       <Box sx={{
         position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1300,
-        bgcolor: mode === 'light' ? '#F0F4F9' : '#060A0E',
-        color: 'text.secondary',
-        borderBottom: '1px solid', borderColor: 'divider',
+        bgcolor: mode === 'light' ? '#0F2547' : '#08172E',
+        color: SPF_GOLD,
+        borderBottom: `1px solid ${SPF_GOLD}40`,
         px: 2, py: 0.5,
-        display: 'flex', justifyContent: 'space-between', fontSize: 10, letterSpacing: 0.5,
+        display: 'flex', justifyContent: 'space-between',
+        fontSize: 10, letterSpacing: 0.5,
+        fontFamily: 'JetBrains Mono, monospace',
       }}>
         <Box sx={{ display: 'flex', gap: 2 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'success.main' }} />
+            <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#22C55E' }} />
             System online
           </Box>
           {unreadCount > 0 && (
@@ -192,35 +185,42 @@ const DashboardLayout = () => {
           )}
         </Box>
         <Box sx={{ display: 'flex', gap: 2 }}>
-          <Typography variant="caption" sx={{ color: 'warning.main', fontWeight: 500, letterSpacing: 1 }}>
+          <Typography variant="caption" sx={{ color: SPF_GOLD, fontWeight: 500, letterSpacing: 1 }}>
             // LAW ENFORCEMENT USE //
           </Typography>
-          <span className="mono">{new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).toUpperCase()} EAT</span>
+          <span>{new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).toUpperCase()} EAT</span>
         </Box>
       </Box>
 
-      {/* Main app bar */}
+      {/* Main app bar — navy gradient */}
       <AppBar position="fixed" elevation={0} sx={{
-        top: 28, width: '100%', bgcolor: 'background.paper',
-        borderBottom: '1px solid', borderColor: 'divider', color: 'text.primary',
+        top: 28, width: '100%',
+        background: `linear-gradient(135deg, ${SPF_NAVY} 0%, ${SPF_NAVY_DARK} 100%)`,
+        color: 'white',
+        borderBottom: `2px solid ${SPF_GOLD}`,
       }}>
-        <Toolbar variant="dense" sx={{ minHeight: 56 }}>
+        <Toolbar variant="dense" sx={{ minHeight: 60 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexGrow: 1 }}>
+            {/* SPF Logo */}
             <Box sx={{
-              width: 34, height: 34, borderRadius: 1,
-              bgcolor: mode === 'light' ? '#EFF6FF' : '#1E3A5F',
-              color: 'primary.dark', display: 'flex',
-              alignItems: 'center', justifyContent: 'center',
-              border: '1px solid', borderColor: mode === 'light' ? '#BFDBFE' : '#2A4A6B',
+              width: 44, height: 44, borderRadius: '50%',
+              bgcolor: 'rgba(255,255,255,0.95)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              border: `2px solid ${SPF_GOLD}`,
+              boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
             }}>
-              <Shield sx={{ fontSize: 18 }} />
+              <Box component="img" src="/spf_logo.png" alt="SPF"
+                sx={{ width: 34, height: 34, objectFit: 'contain' }} />
             </Box>
             <Box>
-              <Typography sx={{ fontSize: 13, fontWeight: 500 }}>
-                Crime intelligence platform
+              <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'white' }}>
+                Crime Intelligence Platform
               </Typography>
-              <Typography sx={{ fontSize: 9, letterSpacing: 1.5, textTransform: 'uppercase', color: 'text.secondary' }}>
-                SPF · {isAdmin ? 'Operations command' : 'Field terminal'}
+              <Typography sx={{
+                fontSize: 9, letterSpacing: 2, textTransform: 'uppercase',
+                color: SPF_GOLD, fontWeight: 500,
+              }}>
+                Somali Police Force · {isAdmin ? 'Operations Command' : 'Field Terminal'}
               </Typography>
             </Box>
           </Box>
@@ -229,19 +229,27 @@ const DashboardLayout = () => {
             <ToggleButtonGroup
               value={mode} exclusive size="small"
               onChange={(e, val) => val && val !== mode && toggleTheme()}
-              sx={{ '& .MuiToggleButton-root': { px: 1.2, py: 0.3, fontSize: 10 } }}
+              sx={{
+                '& .MuiToggleButton-root': {
+                  px: 1.2, py: 0.3, fontSize: 10,
+                  color: 'rgba(255,255,255,0.7)',
+                  borderColor: 'rgba(255,255,255,0.2)',
+                  '&.Mui-selected': {
+                    bgcolor: 'rgba(255,255,255,0.15)',
+                    color: 'white',
+                  },
+                },
+              }}
             >
               <ToggleButton value="light"><LightMode sx={{ fontSize: 14, mr: 0.5 }} /> Light</ToggleButton>
               <ToggleButton value="dark"><DarkMode sx={{ fontSize: 14, mr: 0.5 }} /> Dark</ToggleButton>
             </ToggleButtonGroup>
 
-            <Tooltip title={`${unreadCount} unread alerts — click to view`}>
-              <IconButton
-                size="small"
-                onClick={() => navigate(isAdmin ? '/admin/alerts' : '/officer/alerts')}
-              >
+            <Tooltip title={`${unreadCount} unread alerts`}>
+              <IconButton size="small" onClick={() => navigate(isAdmin ? '/admin/alerts' : '/officer/alerts')}
+                sx={{ color: 'white' }}>
                 <Badge badgeContent={unreadCount} color="error">
-                  <Notifications sx={{ fontSize: 20, color: unreadCount > 0 ? 'warning.main' : 'text.secondary' }} />
+                  <Notifications sx={{ fontSize: 20 }} />
                 </Badge>
               </IconButton>
             </Tooltip>
@@ -249,28 +257,27 @@ const DashboardLayout = () => {
             <Box sx={{
               display: 'flex', alignItems: 'center', gap: 1,
               px: 1.5, py: 0.5, borderRadius: 0.5,
-              bgcolor: mode === 'light' ? '#F8FAFC' : '#1A2530',
-              border: '1px solid', borderColor: 'divider',
+              bgcolor: 'rgba(0,0,0,0.2)',
+              border: `1px solid ${SPF_GOLD}40`,
             }}>
               <Avatar sx={{
-                width: 24, height: 24, fontSize: 10, fontWeight: 500,
-                bgcolor: mode === 'light' ? '#EFF6FF' : '#1E3A5F',
-                color: 'primary.dark', borderRadius: 0.5,
+                width: 26, height: 26, fontSize: 10, fontWeight: 600,
+                bgcolor: SPF_GOLD, color: SPF_NAVY_DARK,
               }}>
                 {initials}
               </Avatar>
               <Box>
-                <Typography sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1.2 }}>
+                <Typography sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1.2, color: 'white' }}>
                   {user?.rank} {user?.full_name?.split(' ')[0]}
                 </Typography>
-                <Typography sx={{ fontSize: 9, color: 'text.secondary', lineHeight: 1.2 }}>
+                <Typography sx={{ fontSize: 9, color: SPF_GOLD, lineHeight: 1.2, fontFamily: 'JetBrains Mono, monospace' }}>
                   {user?.service_id}
                 </Typography>
               </Box>
             </Box>
 
             <Tooltip title="Logout">
-              <IconButton size="small" onClick={logout}>
+              <IconButton size="small" onClick={logout} sx={{ color: 'white' }}>
                 <Logout sx={{ fontSize: 18 }} />
               </IconButton>
             </Tooltip>
@@ -286,7 +293,7 @@ const DashboardLayout = () => {
           flexShrink: 0,
           '& .MuiDrawer-paper': {
             width: DRAWER_WIDTH, boxSizing: 'border-box',
-            mt: '84px', height: 'calc(100% - 84px)',
+            mt: '88px', height: 'calc(100% - 88px)',
             bgcolor: 'background.paper', borderRight: '1px solid', borderColor: 'divider',
           },
         }}
@@ -302,6 +309,7 @@ const DashboardLayout = () => {
               </Typography>
               {section.items.map((item) => {
                 const active = location.pathname === item.path;
+                const badge = item.badgeKey ? badgeCounts[item.badgeKey] : 0;
                 return (
                   <ListItem key={item.path} disablePadding>
                     <ListItemButton
@@ -309,18 +317,27 @@ const DashboardLayout = () => {
                       sx={{
                         borderRadius: 0.5,
                         borderLeft: '2px solid',
-                        borderLeftColor: active ? 'primary.main' : 'transparent',
-                        bgcolor: active ? (mode === 'light' ? '#EFF6FF' : '#131F2B') : 'transparent',
-                        color: active ? 'primary.dark' : 'text.secondary',
+                        borderLeftColor: active ? SPF_GOLD : 'transparent',
+                        bgcolor: active
+                          ? (mode === 'light' ? '#EEF2F8' : 'rgba(201, 169, 97, 0.08)')
+                          : 'transparent',
+                        color: active ? SPF_NAVY : 'text.secondary',
                         '&:hover': { bgcolor: 'action.hover' },
                         py: 0.8, px: 1.2,
                       }}
                     >
                       <ListItemIcon sx={{ minWidth: 32, color: 'inherit' }}>
-                        {React.cloneElement(item.icon, { sx: { fontSize: 18 } })}
+                        {badge > 0 ? (
+                          <Badge badgeContent={badge} color="error" overlap="circular"
+                            sx={{ '& .MuiBadge-badge': { fontSize: 9, height: 16, minWidth: 16 } }}>
+                            {React.cloneElement(item.icon, { sx: { fontSize: 18 } })}
+                          </Badge>
+                        ) : (
+                          React.cloneElement(item.icon, { sx: { fontSize: 18 } })
+                        )}
                       </ListItemIcon>
                       <ListItemText primary={item.label} primaryTypographyProps={{
-                        fontSize: 12, fontWeight: active ? 500 : 400
+                        fontSize: 12, fontWeight: active ? 600 : 400,
                       }} />
                     </ListItemButton>
                   </ListItem>
@@ -329,43 +346,43 @@ const DashboardLayout = () => {
             </Box>
           ))}
         </List>
+
+        {/* Sidebar footer — motto */}
+        <Box sx={{
+          position: 'absolute', bottom: 0, left: 0, right: 0,
+          p: 1.5, borderTop: '1px solid', borderColor: 'divider',
+          textAlign: 'center', bgcolor: mode === 'light' ? '#F4F7FA' : 'background.default',
+        }}>
+          <Typography sx={{
+            fontSize: 9, letterSpacing: 1, color: SPF_NAVY,
+            fontStyle: 'italic', fontWeight: 500,
+          }}>
+            Kahortag iyo U adeegid
+          </Typography>
+          <Typography sx={{ fontSize: 8, color: 'text.disabled', mt: 0.2 }}>
+            Protect &amp; Serve
+          </Typography>
+        </Box>
       </Drawer>
 
       {/* Content */}
       <Box component="main" sx={{
-        flexGrow: 1, p: 3, mt: '84px',
+        flexGrow: 1, p: 3, mt: '88px',
         width: { sm: `calc(100% - ${DRAWER_WIDTH}px)` },
-        minHeight: 'calc(100vh - 84px)',
+        minHeight: 'calc(100vh - 88px)',
       }}>
         <Outlet />
       </Box>
 
-      {/* Real-time alert snackbar */}
+      {/* Snackbar */}
       <Snackbar
-        open={!!snackbar}
-        autoHideDuration={alarmActive ? null : 8000}
-        onClose={(e, reason) => { if (reason !== 'clickaway') setSnackbar(null); }}
+        open={!!snackbar} autoHideDuration={6000}
+        onClose={() => setSnackbar(null)}
         anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
         sx={{ mt: 6 }}
       >
         {snackbar && (
-          <Alert
-            severity={snackbar.severity}
-            variant="filled"
-            onClose={() => setSnackbar(null)}
-            action={
-              alarmActive ? (
-                <Button
-                  size="small" color="inherit" variant="outlined"
-                  onClick={() => { stopAlarm(); }}
-                  sx={{ borderColor: 'rgba(255,255,255,0.6)', fontSize: 11 }}
-                >
-                  Stop alarm
-                </Button>
-              ) : null
-            }
-            sx={{ maxWidth: 420 }}
-          >
+          <Alert severity={snackbar.severity} onClose={() => setSnackbar(null)} variant="filled">
             {snackbar.message}
           </Alert>
         )}

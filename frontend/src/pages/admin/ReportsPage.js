@@ -5,11 +5,12 @@ import {
   Box, Card, Typography, Tabs, Tab, Chip, Grid, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, Button, ButtonGroup, Select, MenuItem, FormControl,
   InputLabel, CircularProgress, Divider, IconButton, Tooltip, LinearProgress, Alert,
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import {
   Description, Timeline, Psychology, Refresh, Download, FilterList,
   Warning, CheckCircle, Schedule, TrendingUp, TrendingDown, ArrowUpward,
-  ArrowDownward, LocationOn, AccessTime,
+  ArrowDownward, LocationOn, AccessTime, Edit, PlayArrow, RadioButtonChecked,
 } from '@mui/icons-material';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer,
@@ -27,9 +28,12 @@ const statusColors = {
   open: { bg: '#FEF2F2', color: '#991B1B' },
   dispatched: { bg: '#FFF7ED', color: '#9A3412' },
   in_progress: { bg: '#EFF6FF', color: '#1E40AF' },
+  pending_review: { bg: '#FEF9C3', color: '#854D0E' },
   resolved: { bg: '#F0FDF4', color: '#166534' },
   closed: { bg: '#F1F5F9', color: '#475569' },
 };
+
+const statusLabel = (s) => s === 'pending_review' ? 'Pending review' : s.replace('_', ' ');
 
 const CHART_COLORS = ['#2563EB', '#DC2626', '#D97706', '#16A34A', '#7C3AED', '#0891B2', '#DB2777', '#65A30D'];
 
@@ -42,6 +46,49 @@ const ReportsPage = () => {
   const [prediction, setPrediction] = useState(null);
   const [period, setPeriod] = useState(30);
   const [exporting, setExporting] = useState(null); // holds the section being exported
+
+  // Status update dialog state
+  const [statusDialog, setStatusDialog] = useState({ open: false, report: null });
+  const [newStatus, setNewStatus] = useState('in_progress');
+  const [resolutionNotes, setResolutionNotes] = useState('');
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  const openStatusDialog = (report) => {
+    setStatusDialog({ open: true, report });
+    // Suggest next logical status, depending on role and current status
+    let next = 'in_progress';
+    if (isAdmin) {
+      // Admin: if pending_review, suggest resolved (verify); otherwise progress forward
+      if (report.status === 'pending_review') next = 'resolved';
+      else if (report.status === 'open') next = 'in_progress';
+      else if (report.status === 'in_progress') next = 'resolved';
+    } else {
+      // Officer: open → in_progress → resolved (which becomes pending_review)
+      if (report.status === 'open') next = 'in_progress';
+      else if (report.status === 'in_progress') next = 'resolved';
+    }
+    setNewStatus(next);
+    setResolutionNotes('');
+  };
+
+  const closeStatusDialog = () => {
+    setStatusDialog({ open: false, report: null });
+    setResolutionNotes('');
+  };
+
+  const handleStatusUpdate = async () => {
+    if (!statusDialog.report) return;
+    setUpdatingStatus(true);
+    try {
+      await reportsAPI.updateStatus(statusDialog.report.id, newStatus, resolutionNotes);
+      closeStatusDialog();
+      await fetchData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to update status.');
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
 
   const handleExportPDF = async (sections, label) => {
     setExporting(sections);
@@ -191,6 +238,7 @@ const ReportsPage = () => {
                     <TableCell>Reported by</TableCell>
                     <TableCell>Status</TableCell>
                     <TableCell>Time</TableCell>
+                    <TableCell align="right">Action</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -205,15 +253,24 @@ const ReportsPage = () => {
                       <TableCell sx={{ fontSize: 12 }}>{r.crime_type_name}</TableCell>
                       <TableCell sx={{ fontSize: 12 }}>{r.district_name}</TableCell>
                       <TableCell sx={{ fontSize: 12 }}>{r.reported_by_name}</TableCell>
-                      <TableCell><Chip label={r.status} size="small" sx={{
+                      <TableCell><Chip label={statusLabel(r.status)} size="small" sx={{
                         bgcolor: statusColors[r.status]?.bg, color: statusColors[r.status]?.color,
                         fontSize: 9, height: 18, fontWeight: 500,
                       }} /></TableCell>
                       <TableCell sx={{ fontSize: 11, color: 'text.secondary' }}>{timeAgo(r.occurred_at)}</TableCell>
+                      <TableCell align="right">
+                        {r.status !== 'resolved' && r.status !== 'closed' && (
+                          <Tooltip title="Update status">
+                            <IconButton size="small" onClick={() => openStatusDialog(r)}>
+                              <Edit sx={{ fontSize: 15 }} />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                   {immediate.active_reports.length === 0 && (
-                    <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>No active reports.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>No active reports.</TableCell></TableRow>
                   )}
                 </TableBody>
               </Table>
@@ -395,6 +452,123 @@ const ReportsPage = () => {
           </Card>
         </Box>
       )}
+
+      {/* ===== STATUS UPDATE DIALOG ===== */}
+      <Dialog open={statusDialog.open} onClose={closeStatusDialog} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ pb: 1 }}>
+          <Typography variant="h6" sx={{ fontWeight: 500 }}>
+            {isAdmin && statusDialog.report?.status === 'pending_review'
+              ? 'Verify Resolution'
+              : 'Update Report Status'}
+          </Typography>
+          {statusDialog.report && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+              <span className="mono">{statusDialog.report.report_code}</span> · {statusDialog.report.crime_type_name} · {statusDialog.report.district_name}
+            </Typography>
+          )}
+        </DialogTitle>
+        <DialogContent sx={{ pt: 2 }}>
+          {/* Verification banner for admins reviewing pending reports */}
+          {isAdmin && statusDialog.report?.status === 'pending_review' && (
+            <Alert severity="warning" icon={<Schedule />} sx={{ mb: 2 }}>
+              <Typography sx={{ fontSize: 13, fontWeight: 500 }}>
+                Awaiting your verification
+              </Typography>
+              <Typography variant="caption">
+                An officer has marked this as resolved. Verify the work and approve, or reject to send it back.
+              </Typography>
+            </Alert>
+          )}
+
+          {/* Officer info banner */}
+          {!isAdmin && (
+            <Alert severity="info" sx={{ mb: 2, fontSize: 12 }}>
+              When you mark a report as resolved, it goes to administrators for verification before final approval.
+            </Alert>
+          )}
+
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 1, mt: 1 }}>
+            {isAdmin && statusDialog.report?.status === 'pending_review' ? 'Decision' : 'New status'}
+          </Typography>
+          <ToggleButtonGroup
+            exclusive size="small" fullWidth value={newStatus}
+            onChange={(e, val) => val && setNewStatus(val)}
+            sx={{ mb: 2, '& .MuiToggleButton-root': { flex: 1, py: 1, fontSize: 12 } }}
+          >
+            {/* Admin verifying pending_review: Approve vs Reject */}
+            {isAdmin && statusDialog.report?.status === 'pending_review' ? (
+              <>
+                <ToggleButton value="in_progress" sx={{
+                  '&.Mui-selected': { bgcolor: '#FEF2F2', color: '#991B1B' }
+                }}>
+                  <Edit sx={{ fontSize: 14, mr: 0.5 }} />
+                  Reject — needs more work
+                </ToggleButton>
+                <ToggleButton value="resolved" sx={{
+                  '&.Mui-selected': { bgcolor: '#F0FDF4', color: '#166534' }
+                }}>
+                  <CheckCircle sx={{ fontSize: 14, mr: 0.5 }} />
+                  Approve & Resolve
+                </ToggleButton>
+              </>
+            ) : (
+              <>
+                <ToggleButton value="open" sx={{
+                  '&.Mui-selected': { bgcolor: '#FEF2F2', color: '#991B1B' }
+                }}>
+                  <RadioButtonChecked sx={{ fontSize: 14, mr: 0.5 }} />
+                  Open
+                </ToggleButton>
+                <ToggleButton value="in_progress" sx={{
+                  '&.Mui-selected': { bgcolor: '#EFF6FF', color: '#1E40AF' }
+                }}>
+                  <PlayArrow sx={{ fontSize: 14, mr: 0.5 }} />
+                  In progress
+                </ToggleButton>
+                <ToggleButton value="resolved" sx={{
+                  '&.Mui-selected': { bgcolor: '#F0FDF4', color: '#166534' }
+                }}>
+                  <CheckCircle sx={{ fontSize: 14, mr: 0.5 }} />
+                  {isAdmin ? 'Resolved' : 'Mark resolved'}
+                </ToggleButton>
+              </>
+            )}
+          </ToggleButtonGroup>
+
+          <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>
+            {isAdmin && statusDialog.report?.status === 'pending_review' ? 'Verification notes (optional)' : 'Resolution notes (optional)'}
+          </Typography>
+          <TextField
+            fullWidth multiline rows={3}
+            value={resolutionNotes}
+            onChange={(e) => setResolutionNotes(e.target.value)}
+            placeholder={
+              isAdmin && statusDialog.report?.status === 'pending_review' && newStatus === 'in_progress'
+                ? 'Why is more work needed? (e.g. Need more evidence, witness statement missing)'
+                : newStatus === 'resolved'
+                ? 'How was the incident resolved? (e.g. Suspects arrested, case closed)'
+                : 'Add any notes about this update...'
+            }
+            inputProps={{ maxLength: 500 }}
+            helperText={`${resolutionNotes.length} / 500 characters`}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={closeStatusDialog} disabled={updatingStatus}>Cancel</Button>
+          <Button
+            variant="contained"
+            color={isAdmin && statusDialog.report?.status === 'pending_review' && newStatus === 'in_progress' ? 'error' : 'primary'}
+            onClick={handleStatusUpdate}
+            disabled={updatingStatus}
+            startIcon={updatingStatus ? <CircularProgress size={14} color="inherit" /> : <CheckCircle />}
+          >
+            {updatingStatus ? 'Updating...' :
+              isAdmin && statusDialog.report?.status === 'pending_review'
+                ? (newStatus === 'resolved' ? 'Approve' : 'Reject')
+                : 'Update status'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

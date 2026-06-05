@@ -11,9 +11,13 @@ import ReportsPage from './pages/admin/ReportsPage';
 import TacticalMapPage from './pages/admin/TacticalMapPage';
 import AIPredictionsPage from './pages/admin/AIPredictionsPage';
 import PersonnelPage from './pages/admin/PersonnelPage';
+import SendOrderPage from './pages/admin/SendOrderPage';
 import SubmitReportPage from './pages/officer/SubmitReportPage';
 import OfficerDashboard from './pages/officer/OfficerDashboard';
+import OrdersInboxPage from './pages/officer/OrdersInboxPage';
 import AlertsPage from './pages/AlertsPage';
+import ChatPage from './pages/ChatPage';
+import SettingsPage from './pages/SettingsPage';
 
 const PrivateRoute = ({ children, adminOnly }) => {
   const { user, loading } = useAuth();
@@ -55,6 +59,9 @@ function App() {
               <Route path="ai-predictions" element={<AIPredictionsPage />} />
               <Route path="personnel" element={<PersonnelPage />} />
               <Route path="alerts" element={<AlertsPage />} />
+              <Route path="send-order" element={<SendOrderPage />} />
+              <Route path="messages" element={<ChatPage />} />
+              <Route path="settings" element={<SettingsPage />} />
             </Route>
 
             {/* Officer routes */}
@@ -64,6 +71,9 @@ function App() {
               <Route path="my-reports" element={<ReportsPage />} />
               <Route path="district-map" element={<TacticalMapPage />} />
               <Route path="alerts" element={<AlertsPage />} />
+              <Route path="orders" element={<OrdersInboxPage />} />
+              <Route path="messages" element={<ChatPage />} />
+              <Route path="settings" element={<SettingsPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" />} />

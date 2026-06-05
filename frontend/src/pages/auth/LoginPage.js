@@ -2,31 +2,41 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
-  Box, Card, TextField, Button, Typography, Alert, InputAdornment, CircularProgress
+  Box, Card, Typography, TextField, Button, Alert, CircularProgress,
+  InputAdornment, IconButton,
 } from '@mui/material';
-import { Shield, Lock, Fingerprint, ErrorOutline } from '@mui/icons-material';
+import {
+  Lock, Visibility, VisibilityOff, Fingerprint, Email, Warning,
+} from '@mui/icons-material';
+
+const SPF_NAVY = '#1B3A6B';
+const SPF_NAVY_DARK = '#0F2547';
+const SPF_NAVY_DEEP = '#08172E';
+const SPF_GOLD = '#C9A961';
 
 const LoginPage = () => {
-  const { login, user } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('admin@spf.gov.so');
-  const [password, setPassword] = useState('Password123!');
-  const [error, setError] = useState('');
+  const { login, user } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   React.useEffect(() => {
-    if (user) navigate('/');
+    if (user) {
+      navigate(user.role === 'admin' ? '/admin/command-center' : '/officer/dashboard');
+    }
   }, [user, navigate]);
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
+    e?.preventDefault();
+    setError(null);
     setLoading(true);
     try {
-      const userData = await login(email, password);
-      navigate(userData.role === 'admin' ? '/admin/command-center' : '/officer/dashboard');
+      await login(email, password);
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please check your credentials.');
+      setError(err.response?.data?.message || 'Authentication failed. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -35,104 +45,175 @@ const LoginPage = () => {
   return (
     <Box sx={{
       minHeight: '100vh',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: 'linear-gradient(135deg, #EFF6FF 0%, #F0F4F9 100%)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: `linear-gradient(135deg, ${SPF_NAVY_DEEP} 0%, ${SPF_NAVY_DARK} 50%, ${SPF_NAVY} 100%)`,
+      position: 'relative',
+      overflow: 'hidden',
       p: 2,
     }}>
-      <Card sx={{ width: '100%', maxWidth: 440, overflow: 'hidden' }}>
-        {/* Banner */}
+      {/* Decorative background pattern */}
+      <Box sx={{
+        position: 'absolute', inset: 0, opacity: 0.08,
+        backgroundImage: 'radial-gradient(circle at 20% 20%, rgba(255,255,255,0.4) 0%, transparent 40%), radial-gradient(circle at 80% 80%, rgba(255,255,255,0.4) 0%, transparent 40%)',
+        pointerEvents: 'none',
+      }} />
+
+      {/* Top "Classified" banner */}
+      <Box sx={{
+        position: 'absolute', top: 0, left: 0, right: 0,
+        bgcolor: 'rgba(0,0,0,0.3)', color: SPF_GOLD,
+        py: 0.6, px: 2, fontSize: 11, letterSpacing: 2,
+        textAlign: 'center', fontFamily: 'JetBrains Mono, monospace',
+        borderBottom: `1px solid ${SPF_GOLD}40`,
+      }}>
+        // RESTRICTED ACCESS // SOMALI POLICE FORCE // OFFICIAL USE ONLY //
+      </Box>
+
+      <Card sx={{
+        width: '100%', maxWidth: 440,
+        overflow: 'hidden', position: 'relative',
+        borderRadius: 2, boxShadow: '0 25px 60px rgba(0,0,0,0.4)',
+      }}>
+        {/* Header band */}
         <Box sx={{
-          background: 'linear-gradient(135deg, #1E40AF, #2563EB)',
-          color: 'white', p: 4, position: 'relative',
+          py: 3.5, px: 3,
+          background: `linear-gradient(135deg, ${SPF_NAVY} 0%, ${SPF_NAVY_DARK} 100%)`,
+          textAlign: 'center', color: 'white',
+          position: 'relative', overflow: 'hidden',
         }}>
+          {/* Gold border bottom */}
           <Box sx={{
-            width: 56, height: 56, borderRadius: 1.5,
-            background: 'rgba(255,255,255,0.15)',
-            border: '1px solid rgba(255,255,255,0.25)',
+            position: 'absolute', bottom: 0, left: 0, right: 0, height: 3,
+            background: `linear-gradient(90deg, transparent 0%, ${SPF_GOLD} 50%, transparent 100%)`,
+          }} />
+
+          {/* Logo */}
+          <Box sx={{
+            width: 90, height: 90, mx: 'auto', mb: 1.5,
+            bgcolor: 'rgba(255,255,255,0.97)', borderRadius: '50%',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            mb: 1.5,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+            border: `3px solid ${SPF_GOLD}`,
           }}>
-            <Shield sx={{ fontSize: 28 }} />
+            <Box component="img" src="/spf_logo.png" alt="SPF"
+              sx={{ width: 72, height: 72, objectFit: 'contain' }} />
           </Box>
-          <Typography variant="h6" sx={{ fontWeight: 500 }}>
-            Crime intelligence platform
+
+          <Typography sx={{ fontSize: 18, fontWeight: 600, letterSpacing: 0.5, mb: 0.3 }}>
+            Crime Intelligence Platform
           </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.85, letterSpacing: 1.5, textTransform: 'uppercase' }}>
-            Somali police force · operations
+          <Typography sx={{
+            fontSize: 11, letterSpacing: 2.5, textTransform: 'uppercase',
+            color: SPF_GOLD, fontWeight: 500,
+          }}>
+            Somali Police Force · Operations
           </Typography>
         </Box>
 
         {/* Form */}
         <Box component="form" onSubmit={handleSubmit} sx={{ p: 3.5 }}>
           {error && (
-            <Alert severity="error" icon={<ErrorOutline />} sx={{ mb: 2 }}>
+            <Alert severity="error" icon={<Warning />} sx={{ mb: 2, fontSize: 13 }}>
               {error}
             </Alert>
           )}
 
-          <Typography variant="caption" sx={{
-            color: 'text.secondary', letterSpacing: 1, textTransform: 'uppercase',
-            display: 'block', mb: 0.5, fontWeight: 500
+          <Typography sx={{
+            fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase',
+            color: 'text.secondary', fontWeight: 500, mb: 0.5,
           }}>
             Service ID / Email
           </Typography>
           <TextField
-            fullWidth size="small" value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="officer.bashiir@spf.gov.so"
-            required disabled={loading}
+            fullWidth size="small" required type="text"
+            value={email} onChange={(e) => setEmail(e.target.value)}
+            placeholder="officer@spf.gov.so"
+            disabled={loading}
+            InputProps={{
+              startAdornment: <InputAdornment position="start"><Email sx={{ fontSize: 18, color: SPF_NAVY }} /></InputAdornment>,
+            }}
             sx={{ mb: 2 }}
           />
 
-          <Typography variant="caption" sx={{
-            color: 'text.secondary', letterSpacing: 1, textTransform: 'uppercase',
-            display: 'block', mb: 0.5, fontWeight: 500
+          <Typography sx={{
+            fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase',
+            color: 'text.secondary', fontWeight: 500, mb: 0.5,
           }}>
             Password
           </Typography>
           <TextField
-            fullWidth size="small" type="password" value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="••••••••••••"
-            required disabled={loading}
-            sx={{ mb: 2 }}
+            fullWidth size="small" required
+            type={showPwd ? 'text' : 'password'}
+            value={password} onChange={(e) => setPassword(e.target.value)}
+            disabled={loading}
+            InputProps={{
+              startAdornment: <InputAdornment position="start"><Lock sx={{ fontSize: 18, color: SPF_NAVY }} /></InputAdornment>,
+              endAdornment: (
+                <IconButton size="small" onClick={() => setShowPwd(v => !v)} edge="end">
+                  {showPwd ? <VisibilityOff sx={{ fontSize: 18 }} /> : <Visibility sx={{ fontSize: 18 }} />}
+                </IconButton>
+              ),
+            }}
+            sx={{ mb: 1.5 }}
           />
 
           <Box sx={{
             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-            fontSize: 11, color: 'text.secondary', mb: 2,
+            mb: 2.5, fontSize: 11, color: 'text.secondary',
           }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              <Lock sx={{ fontSize: 14 }} />
-              Encrypted · TLS 1.3
+              <Lock sx={{ fontSize: 12 }} />
+              <span>Encrypted · TLS 1.3</span>
             </Box>
-            <Typography variant="caption" sx={{ color: 'primary.main', cursor: 'pointer' }}>
+            <Typography sx={{ fontSize: 11, color: SPF_NAVY, cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}>
               Forgot credentials?
             </Typography>
           </Box>
 
           <Button
-            type="submit" variant="contained" fullWidth disabled={loading}
+            type="submit" fullWidth variant="contained" disabled={loading}
             startIcon={loading ? <CircularProgress size={16} color="inherit" /> : <Fingerprint />}
-            sx={{ py: 1.2, letterSpacing: 1, textTransform: 'uppercase', fontSize: 12 }}
+            sx={{
+              py: 1.2, fontSize: 14, fontWeight: 600, letterSpacing: 1,
+              background: `linear-gradient(135deg, ${SPF_NAVY} 0%, ${SPF_NAVY_DARK} 100%)`,
+              '&:hover': {
+                background: `linear-gradient(135deg, ${SPF_NAVY_DARK} 0%, ${SPF_NAVY_DEEP} 100%)`,
+              },
+            }}
           >
-            {loading ? 'Authenticating...' : 'Authenticate'}
+            {loading ? 'AUTHENTICATING...' : 'AUTHENTICATE'}
           </Button>
         </Box>
 
+        {/* Footer */}
         <Box sx={{
-          p: 1.5, px: 3.5, background: '#F8FAFC',
+          py: 1.5, px: 3, bgcolor: '#F4F7FA',
           borderTop: '1px solid', borderColor: 'divider',
-          display: 'flex', justifyContent: 'space-between',
-          fontSize: 11, color: 'text.disabled',
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <ErrorOutline sx={{ fontSize: 13, color: 'warning.main' }} />
-            Authorized personnel only
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'warning.main' }}>
+            <Warning sx={{ fontSize: 14 }} />
+            <Typography sx={{ fontSize: 10.5, letterSpacing: 0.5 }}>
+              Authorized personnel only
+            </Typography>
           </Box>
-          <span>v1.0.0</span>
+          <Typography sx={{ fontSize: 10, color: 'text.secondary', fontFamily: 'JetBrains Mono, monospace' }}>
+            v1.0.0
+          </Typography>
         </Box>
       </Card>
+
+      {/* Bottom motto */}
+      <Box sx={{
+        position: 'absolute', bottom: 16, left: 0, right: 0,
+        textAlign: 'center', color: SPF_GOLD,
+        fontSize: 11, letterSpacing: 2, fontStyle: 'italic',
+        textShadow: '0 2px 4px rgba(0,0,0,0.3)',
+      }}>
+        "Kahortag iyo U adeegid" — Protect &amp; Serve
+      </Box>
     </Box>
   );
 };

@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const express = require('express');
 const http = require('http');
 const cors = require('cors');
@@ -5,11 +7,9 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const { Server } = require('socket.io');
-require('dotenv').config();
 
 const { testConnection } = require('./config/database');
-const { initializeSocket } = require('./socket');
-const { errorHandler, notFound } = require('./middleware/errorHandler');
+const { authenticate } = require('./middleware/auth');
 
 // Route imports
 const authRoutes = require('./routes/authRoutes');
@@ -17,92 +17,110 @@ const usersRoutes = require('./routes/usersRoutes');
 const reportsRoutes = require('./routes/reportsRoutes');
 const analyticsRoutes = require('./routes/analyticsRoutes');
 const alertsRoutes = require('./routes/alertsRoutes');
+const chatRoutes = require('./routes/chatRoutes');
+const ordersRoutes = require('./routes/ordersRoutes');
 
-const app = express();
-const server = http.createServer(app);
 const PORT = process.env.PORT || 5000;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
 
-// Initialize Socket.io
-const io = new Server(server, {
-  cors: { origin: FRONTEND_URL, credentials: true }
-});
-app.set('io', io);
-initializeSocket(io);
+const app = express();
+const server = http.createServer(app);
 
-// ===== Middleware =====
+// Socket.io setup
+const io = new Server(server, {
+  cors: { origin: FRONTEND_URL, credentials: true },
+});
+
+// Middleware
 app.use(helmet());
 app.use(cors({ origin: FRONTEND_URL, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
-// Rate limiting (prevent abuse)
-// Limits are relaxed in development to make testing easier.
-const isDev = process.env.NODE_ENV !== 'production';
+// Make io accessible to route handlers
+app.set('io', io);
 
+// Rate limiting
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: isDev ? 2000 : 200,
-  message: { success: false, message: 'Too many requests. Please try again later.' }
+  windowMs: 15 * 60 * 1000,
+  max: 500,
+  message: { success: false, message: 'Too many requests. Try again later.' },
 });
 app.use('/api/', limiter);
 
-// Stricter rate limit on auth routes (prevent brute-force)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 100 : 10,
-  message: { success: false, message: 'Too many login attempts. Please try again in 15 minutes.' }
+  max: 20,
+  message: { success: false, message: 'Too many login attempts. Try again later.' },
 });
 app.use('/api/auth/login', authLimiter);
 
-// ===== Routes =====
-app.get('/', (req, res) => {
-  res.json({
-    name: 'Crime Prediction System API',
-    version: '1.0.0',
-    organization: 'Somali Police Force',
-    status: 'operational',
-    docs: '/api/health'
-  });
+// Health check
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', service: 'Crime Prediction Backend', timestamp: new Date().toISOString() });
 });
 
-app.get('/api/health', (req, res) => {
-  res.json({
-    success: true,
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime()
-  });
-});
-
+// API routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api', analyticsRoutes); // includes /api/predictions/* and /api/analytics/*
 app.use('/api/alerts', alertsRoutes);
+app.use('/api/chat', chatRoutes);
+app.use('/api/orders', ordersRoutes);
 
-// ===== Error handlers =====
-app.use(notFound);
-app.use(errorHandler);
+// 404
+app.use((req, res) => {
+  res.status(404).json({ success: false, message: 'Endpoint not found.' });
+});
 
-// ===== Start server =====
-const start = async () => {
+// Error handler
+app.use((err, req, res, next) => {
+  console.error('Unhandled error:', err);
+  res.status(500).json({ success: false, message: 'Internal server error.' });
+});
+
+// Socket.io authentication
+io.use((socket, next) => {
+  const token = socket.handshake.auth?.token;
+  if (!token) return next(new Error('Authentication required'));
+
+  try {
+    const jwt = require('jsonwebtoken');
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your-secret-key');
+    socket.userId = decoded.id;
+    socket.userRole = decoded.role;
+    next();
+  } catch (err) {
+    next(new Error('Invalid token'));
+  }
+});
+
+io.on('connection', (socket) => {
+  console.log(`🔌 Socket connected: user ${socket.userId} (${socket.userRole})`);
+  socket.join(`user_${socket.userId}`);
+  if (socket.userRole === 'admin') socket.join('admins');
+
+  socket.on('disconnect', () => {
+    console.log(`🔌 Socket disconnected: user ${socket.userId}`);
+  });
+});
+
+// Start
+const startServer = async () => {
   await testConnection();
   server.listen(PORT, () => {
-    console.log('═══════════════════════════════════════════════════');
-    console.log(`🚀 Crime Prediction System API`);
-    console.log(`📍 Environment: ${process.env.NODE_ENV || 'development'}`);
+    console.log('━'.repeat(60));
+    console.log(`🚀 Crime Prediction Backend`);
     console.log(`🌐 Server: http://localhost:${PORT}`);
-    console.log(`🔌 Socket.io: ws://localhost:${PORT}`);
-    console.log(`🎯 Frontend allowed: ${FRONTEND_URL}`);
-    console.log('═══════════════════════════════════════════════════');
+    console.log(`🔌 Socket.io: enabled`);
+    console.log(`🌍 Allowing CORS from: ${FRONTEND_URL}`);
+    console.log('━'.repeat(60));
   });
 };
 
-start().catch(err => {
+startServer().catch(err => {
   console.error('Failed to start server:', err);
   process.exit(1);
 });
-
-module.exports = app;

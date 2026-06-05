@@ -1,41 +1,18 @@
-# Dependencies
+@"
 node_modules/
 */node_modules/
-venv/
-*/venv/
-__pycache__/
-*/__pycache__/
-
-# Environment files
+ai-engine/venv/
+ai-engine/venvvenv/
+**/__pycache__/
+*.pyc
 .env
 */.env
-!.env.example
-!*/.env.example
-
-# Build artifacts
-build/
-dist/
-*/build/
-*/dist/
-
-# Logs
+.env.local
+frontend/build/
+backend/uploads/*
 *.log
-npm-debug.log*
-yarn-error.log
-
-# OS
-.DS_Store
-Thumbs.db
-
-# IDE
 .vscode/
 .idea/
-*.swp
-
-# Python
-*.pyc
-*.pyo
-*.egg-info/
-
-# Backend uploads
-uploads/
+.DS_Store
+Thumbs.db
+"@ | Out-File -FilePath .gitignore -Encoding utf8

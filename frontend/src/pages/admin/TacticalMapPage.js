@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import 'leaflet.heat';
 import { reportsAPI, predictionsAPI } from '../../services/api';
 import {
   Box, Card, Typography, FormControlLabel, Switch, Chip, CircularProgress,
   Divider, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
-import { Layers, FilterList, Whatshot, LocationOn, Warning, Visibility } from '@mui/icons-material';
+import { Layers, FilterList, Visibility } from '@mui/icons-material';
 
 // Fix Leaflet default icon issue
 delete L.Icon.Default.prototype._getIconUrl;
@@ -31,23 +32,58 @@ const createCustomIcon = (severity) => {
   });
 };
 
+// ============================================================
+// MAP INVALIDATOR — aggressive resize on any change
+// ============================================================
+const MapInvalidator = () => {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map) return;
+
+    const invalidate = () => {
+      try {
+        map.invalidateSize({ pan: false, animate: false });
+      } catch (e) { /* ignore */ }
+    };
+
+    // Aggressive invalidation schedule
+    const timers = [50, 150, 300, 500, 800, 1200, 1800, 2500, 3500].map(d => setTimeout(invalidate, d));
+
+    // ResizeObserver
+    const container = map.getContainer();
+    let ro;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(invalidate);
+      ro.observe(container);
+      if (container.parentElement) ro.observe(container.parentElement);
+      if (container.parentElement?.parentElement) ro.observe(container.parentElement.parentElement);
+    }
+
+    window.addEventListener('resize', invalidate);
+
+    return () => {
+      timers.forEach(clearTimeout);
+      window.removeEventListener('resize', invalidate);
+      if (ro) ro.disconnect();
+    };
+  }, [map]);
+
+  return null;
+};
+
 const HeatmapLayer = ({ points }) => {
   const map = useMap();
   const heatRef = useRef(null);
 
   useEffect(() => {
-    if (heatRef.current) {
-      map.removeLayer(heatRef.current);
-    }
+    if (heatRef.current) map.removeLayer(heatRef.current);
     if (points.length > 0) {
       heatRef.current = L.heatLayer(points, {
-        radius: 35,
-        blur: 25,
-        maxZoom: 17,
+        radius: 35, blur: 25, maxZoom: 17,
         gradient: { 0.2: '#16A34A', 0.5: '#D97706', 0.8: '#DC2626', 1.0: '#7F1D1D' }
       }).addTo(map);
     }
-
     return () => {
       if (heatRef.current) map.removeLayer(heatRef.current);
     };
@@ -65,15 +101,61 @@ const TacticalMapPage = () => {
   const [showZones, setShowZones] = useState(true);
   const [severityFilter, setSeverityFilter] = useState('all');
 
+  // === Container measurement ===
+  const mapWrapRef = useRef(null);
+  const [mapDims, setMapDims] = useState({ width: 0, height: 0 });
+  const [mapKey, setMapKey] = useState(0);
+
+  // Measure container, then mount the map with explicit pixel dimensions
+  useEffect(() => {
+    const measure = () => {
+      if (mapWrapRef.current) {
+        const rect = mapWrapRef.current.getBoundingClientRect();
+        if (rect.width > 50 && rect.height > 50) {
+          setMapDims({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+        }
+      }
+    };
+
+    // Measure immediately and after delays to handle layout settle
+    measure();
+    const timers = [100, 300, 600].map(d => setTimeout(measure, d));
+
+    let ro;
+    if (typeof ResizeObserver !== 'undefined' && mapWrapRef.current) {
+      ro = new ResizeObserver(measure);
+      ro.observe(mapWrapRef.current);
+    }
+
+    window.addEventListener('resize', measure);
+
+    return () => {
+      timers.forEach(clearTimeout);
+      window.removeEventListener('resize', measure);
+      if (ro) ro.disconnect();
+    };
+  }, []);
+
+  // Force remount of the map when dimensions change significantly
+  const lastDimsRef = useRef({ width: 0, height: 0 });
+  useEffect(() => {
+    const dW = Math.abs(mapDims.width - lastDimsRef.current.width);
+    const dH = Math.abs(mapDims.height - lastDimsRef.current.height);
+    if (dW > 100 || dH > 100) {
+      lastDimsRef.current = mapDims;
+      setMapKey(k => k + 1);
+    }
+  }, [mapDims]);
+
   useEffect(() => {
     const fetch = async () => {
       try {
         const [rRes, hRes] = await Promise.all([
           reportsAPI.list({ limit: 200 }),
-          predictionsAPI.hotspots(),
+          predictionsAPI.hotspots().catch(() => ({ data: { hotspots: [] } })),
         ]);
-        setReports(rRes.data.reports);
-        setHotspots(hRes.data.hotspots);
+        setReports(rRes.data.reports || []);
+        setHotspots(hRes.data.hotspots || []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -87,14 +169,21 @@ const TacticalMapPage = () => {
     ? reports
     : reports.filter(r => r.severity === severityFilter);
 
-  const heatPoints = filteredReports.map(r => {
-    const intensity = r.severity === 'P1' ? 1.0 : r.severity === 'P2' ? 0.7 : r.severity === 'P3' ? 0.4 : 0.2;
-    return [parseFloat(r.latitude), parseFloat(r.longitude), intensity];
-  });
+  const heatPoints = filteredReports
+    .filter(r => r.latitude && r.longitude)
+    .map(r => {
+      const intensity = r.severity === 'P1' ? 1.0 : r.severity === 'P2' ? 0.7 : r.severity === 'P3' ? 0.4 : 0.2;
+      return [parseFloat(r.latitude), parseFloat(r.longitude), intensity];
+    });
+
+  const mapReady = !loading && mapDims.width > 50 && mapDims.height > 50;
 
   return (
     <Box>
-      {/* Header */}
+      <style>{`
+        .tactical-map-wrap .leaflet-container { background: #aad3df; }
+      `}</style>
+
       <Box sx={{ mb: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 500 }}>Tactical map</Typography>
@@ -104,8 +193,7 @@ const TacticalMapPage = () => {
         </Box>
       </Box>
 
-      <Box sx={{ display: 'flex', gap: 2, height: 'calc(100vh - 200px)' }}>
-        {/* Sidebar controls */}
+      <Box sx={{ display: 'flex', gap: 2, height: 'calc(100vh - 220px)' }}>
         <Card sx={{ width: 280, flexShrink: 0, p: 2, overflowY: 'auto' }}>
           <Typography sx={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary', mb: 1.5 }}>
             <Layers sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'middle' }} />
@@ -175,83 +263,105 @@ const TacticalMapPage = () => {
           ))}
         </Card>
 
-        {/* Map */}
-        <Card sx={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
-          {loading ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-              <CircularProgress />
-            </Box>
-          ) : (
-            <MapContainer
-              center={[2.0469, 45.3182]} zoom={13} style={{ height: '100%', width: '100%' }}
-            >
-              <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a> contributors'
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              />
+        {/* Map wrapper — measured to compute exact pixel dimensions */}
+        <Card sx={{
+          flex: 1,
+          overflow: 'hidden',
+          position: 'relative',
+          minHeight: 400,
+        }}>
+          <Box
+            ref={mapWrapRef}
+            className="tactical-map-wrap"
+            sx={{
+              width: '100%',
+              height: '100%',
+              position: 'relative',
+            }}
+          >
+            {!mapReady ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' }}>
+                <CircularProgress />
+              </Box>
+            ) : (
+              <MapContainer
+                key={`map-${mapKey}-${mapDims.width}x${mapDims.height}`}
+                center={[2.0469, 45.3182]}
+                zoom={13}
+                style={{
+                  width: `${mapDims.width}px`,
+                  height: `${mapDims.height}px`,
+                }}
+                scrollWheelZoom={true}
+              >
+                <MapInvalidator />
+                <TileLayer
+                  attribution='&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a> contributors'
+                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  maxZoom={19}
+                />
 
-              {showHeatmap && heatPoints.length > 0 && <HeatmapLayer points={heatPoints} />}
+                {showHeatmap && heatPoints.length > 0 && <HeatmapLayer points={heatPoints} />}
 
-              {showZones && hotspots.map(h => (
-                <Circle
-                  key={h.id}
-                  center={[parseFloat(h.center_latitude), parseFloat(h.center_longitude)]}
-                  radius={h.radius_meters}
-                  pathOptions={{
-                    color: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',
-                    fillColor: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',
-                    fillOpacity: 0.1,
-                    weight: 2,
-                    dashArray: '5, 5',
-                  }}
-                >
-                  <Popup>
-                    <Box sx={{ minWidth: 180 }}>
-                      <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 0.5 }}>
-                        Hotspot {h.zone_code}
-                      </Typography>
-                      <Chip label={h.risk_level} size="small" sx={{
-                        bgcolor: h.risk_level === 'CRITICAL' ? '#FEF2F2' : h.risk_level === 'HIGH' ? '#FFF7ED' : '#EFF6FF',
-                        color: h.risk_level === 'CRITICAL' ? '#991B1B' : h.risk_level === 'HIGH' ? '#9A3412' : '#1E40AF',
-                        fontSize: 9, mb: 1,
-                      }} />
-                      <Typography variant="caption" display="block">{h.district_name}</Typography>
-                      <Typography variant="caption" display="block">Incidents: {h.incident_count}</Typography>
-                      <Typography variant="caption" display="block">Intensity: {h.intensity}/10</Typography>
-                    </Box>
-                  </Popup>
-                </Circle>
-              ))}
-
-              {showIncidents && filteredReports.map(r => (
-                <Marker
-                  key={r.id}
-                  position={[parseFloat(r.latitude), parseFloat(r.longitude)]}
-                  icon={createCustomIcon(r.severity)}
-                >
-                  <Popup>
-                    <Box sx={{ minWidth: 220 }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-                        <Chip label={r.severity} size="small" sx={{
-                          bgcolor: r.severity === 'P1' ? '#FEF2F2' : r.severity === 'P2' ? '#FFF7ED' : r.severity === 'P3' ? '#EFF6FF' : '#F0FDF4',
-                          color: r.severity === 'P1' ? '#991B1B' : r.severity === 'P2' ? '#9A3412' : r.severity === 'P3' ? '#1E40AF' : '#166534',
-                          fontSize: 9, height: 16,
+                {showZones && hotspots.map(h => (
+                  <Circle
+                    key={h.id}
+                    center={[parseFloat(h.center_latitude), parseFloat(h.center_longitude)]}
+                    radius={h.radius_meters}
+                    pathOptions={{
+                      color: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',
+                      fillColor: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',
+                      fillOpacity: 0.1, weight: 2, dashArray: '5, 5',
+                    }}
+                  >
+                    <Popup>
+                      <Box sx={{ minWidth: 180 }}>
+                        <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 0.5 }}>Hotspot {h.zone_code}</Typography>
+                        <Chip label={h.risk_level} size="small" sx={{
+                          bgcolor: h.risk_level === 'CRITICAL' ? '#FEF2F2' : h.risk_level === 'HIGH' ? '#FFF7ED' : '#EFF6FF',
+                          color: h.risk_level === 'CRITICAL' ? '#991B1B' : h.risk_level === 'HIGH' ? '#9A3412' : '#1E40AF',
+                          fontSize: 9, mb: 1,
                         }} />
-                        <Typography className="mono" sx={{ fontSize: 10 }}>{r.report_code}</Typography>
+                        <Typography variant="caption" display="block">{h.district_name}</Typography>
+                        <Typography variant="caption" display="block">Incidents: {h.incident_count}</Typography>
+                        <Typography variant="caption" display="block">Intensity: {h.intensity}/10</Typography>
                       </Box>
-                      <Typography sx={{ fontSize: 12, fontWeight: 600 }}>{r.crime_type_name}</Typography>
-                      <Typography variant="caption" display="block">📍 {r.district_name}{r.sector ? ` · ${r.sector}` : ''}</Typography>
-                      <Typography variant="caption" display="block">👤 {r.reported_by_name}</Typography>
-                      <Typography variant="caption" display="block">🕒 {new Date(r.occurred_at).toLocaleString()}</Typography>
-                      <Typography variant="caption" display="block" sx={{ mt: 0.5, fontStyle: 'italic' }}>
-                        Status: {r.status}
-                      </Typography>
-                    </Box>
-                  </Popup>
-                </Marker>
-              ))}
-            </MapContainer>
-          )}
+                    </Popup>
+                  </Circle>
+                ))}
+
+                {showIncidents && filteredReports
+                  .filter(r => r.latitude && r.longitude)
+                  .map(r => (
+                    <Marker
+                      key={r.id}
+                      position={[parseFloat(r.latitude), parseFloat(r.longitude)]}
+                      icon={createCustomIcon(r.severity)}
+                    >
+                      <Popup>
+                        <Box sx={{ minWidth: 220 }}>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+                            <Chip label={r.severity} size="small" sx={{
+                              bgcolor: r.severity === 'P1' ? '#FEF2F2' : r.severity === 'P2' ? '#FFF7ED' : r.severity === 'P3' ? '#EFF6FF' : '#F0FDF4',
+                              color: r.severity === 'P1' ? '#991B1B' : r.severity === 'P2' ? '#9A3412' : r.severity === 'P3' ? '#1E40AF' : '#166534',
+                              fontSize: 9, height: 16,
+                            }} />
+                            <Typography sx={{ fontSize: 10, fontFamily: 'JetBrains Mono, monospace' }}>{r.report_code}</Typography>
+                          </Box>
+                          <Typography sx={{ fontSize: 12, fontWeight: 600 }}>{r.crime_type_name}</Typography>
+                          <Typography variant="caption" display="block">📍 {r.district_name}{r.sector ? ` · ${r.sector}` : ''}</Typography>
+                          <Typography variant="caption" display="block">👤 {r.reported_by_name}</Typography>
+                          <Typography variant="caption" display="block">🕒 {new Date(r.occurred_at).toLocaleString()}</Typography>
+                          <Typography variant="caption" display="block" sx={{ mt: 0.5, fontStyle: 'italic' }}>
+                            Status: {r.status}
+                          </Typography>
+                        </Box>
+                      </Popup>
+                    </Marker>
+                  ))}
+              </MapContainer>
+            )}
+          </Box>
         </Card>
       </Box>
     </Box>

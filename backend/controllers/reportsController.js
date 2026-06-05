@@ -201,43 +201,137 @@ const getReport = async (req, res) => {
 
 /**
  * PUT /api/reports/:id/status
- * Update report status
+ * Update report status.
+ *
+ * Workflow:
+ *   - Officers can move reports to: open → in_progress → pending_review
+ *     (when an officer marks a report "resolved", it goes to pending_review
+ *      so an admin can verify the work before final resolution.)
+ *   - Admins can use any status, including resolved/closed, and can also
+ *     reject a pending_review back to in_progress.
  */
 const updateReportStatus = async (req, res) => {
   try {
-    const { status } = req.body;
-    const validStatuses = ['open', 'dispatched', 'in_progress', 'resolved', 'closed'];
+    const { status: requestedStatus, resolution_notes } = req.body;
+    const reportId = req.params.id;
+    const isAdmin = req.user.role === 'admin';
 
-    if (!validStatuses.includes(status)) {
+    const adminStatuses = ['open', 'dispatched', 'in_progress', 'pending_review', 'resolved', 'closed'];
+    const officerStatuses = ['open', 'in_progress', 'resolved'];
+    const validStatuses = isAdmin ? adminStatuses : officerStatuses;
+
+    if (!validStatuses.includes(requestedStatus)) {
       return res.status(400).json({
         success: false,
-        message: `Invalid status. Must be one of: ${validStatuses.join(', ')}`
+        message: `Invalid status. Allowed: ${validStatuses.join(', ')}`,
       });
     }
 
-    const updates = ['status = ?'];
-    const params = [status];
-
-    if (status === 'resolved' || status === 'closed') {
-      updates.push('resolved_at = NOW()');
+    // When an officer asks for "resolved", route it through pending_review.
+    // Admins can set "resolved" directly.
+    let finalStatus = requestedStatus;
+    let needsAdminReview = false;
+    if (!isAdmin && requestedStatus === 'resolved') {
+      finalStatus = 'pending_review';
+      needsAdminReview = true;
     }
 
-    params.push(req.params.id);
+    // Fetch the report and verify access
+    const [rows] = await pool.query(
+      `SELECT cr.id, cr.district_id, cr.status as current_status, cr.report_code,
+              cr.severity, d.name as district_name,
+              COALESCE(ct.name, cr.crime_type_text) as crime_type_name
+       FROM crime_reports cr
+       JOIN districts d ON cr.district_id = d.id
+       LEFT JOIN crime_types ct ON cr.crime_type_id = ct.id
+       WHERE cr.id = ?`,
+      [reportId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+    const report = rows[0];
 
-    await pool.query(`UPDATE crime_reports SET ${updates.join(', ')} WHERE id = ?`, params);
+    // Officers can only update reports in their own district
+    if (!isAdmin && report.district_id !== req.user.district_id) {
+      return res.status(403).json({
+        success: false,
+        message: 'You can only update reports in your assigned district.',
+      });
+    }
+
+    // Build update query
+    const updates = ['status = ?', 'status_updated_at = NOW()'];
+    const params = [finalStatus];
+
+    if (finalStatus === 'resolved' || finalStatus === 'closed') {
+      updates.push('resolved_at = NOW()');
+      updates.push('resolved_by = ?');
+      params.push(req.user.id);
+    }
+
+    if (resolution_notes && resolution_notes.trim()) {
+      updates.push('resolution_notes = ?');
+      params.push(resolution_notes.trim());
+    }
+
+    params.push(reportId);
+
+    await pool.query(
+      `UPDATE crime_reports SET ${updates.join(', ')} WHERE id = ?`,
+      params
+    );
 
     await pool.query(
       'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)',
-      [req.user.id, 'UPDATE_REPORT_STATUS', 'crime_reports', req.params.id, `Status: ${status}`]
+      [req.user.id, 'UPDATE_REPORT_STATUS', 'crime_reports', reportId,
+       `Status: ${report.current_status} → ${finalStatus}${resolution_notes ? ' (with notes)' : ''}`]
     );
 
-    // Broadcast update via Socket.io
     const io = req.app.get('io');
-    if (io) {
-      io.emit('report_status_updated', { id: req.params.id, status });
+
+    // === If an officer requested resolution → notify all admins for review ===
+    if (needsAdminReview) {
+      const [admins] = await pool.query(
+        `SELECT id FROM users WHERE role = 'admin' AND is_active = 1`
+      );
+      const message = `${req.user.full_name} marked ${report.report_code} (${report.crime_type_name}) as resolved. Verification required.`;
+
+      for (const admin of admins) {
+        const [r] = await pool.query(
+          `INSERT INTO alerts (recipient_user_id, crime_report_id, message, alert_type, category, district_id)
+           VALUES (?, ?, ?, 'socket', 'pending_review', ?)`,
+          [admin.id, reportId, message, report.district_id]
+        );
+        if (io) {
+          io.to(`user_${admin.id}`).emit('pending_review_alert', {
+            alert_id: r.insertId,
+            report_id: reportId,
+            report_code: report.report_code,
+            message,
+            officer_name: req.user.full_name,
+          });
+        }
+      }
     }
 
-    res.json({ success: true, message: 'Status updated successfully' });
+    // Real-time status broadcast
+    if (io) {
+      io.emit('report_status_updated', {
+        id: reportId, status: finalStatus, updated_by: req.user.full_name,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: needsAdminReview
+        ? 'Resolution request submitted. An administrator will review and verify it.'
+        : finalStatus === 'resolved'
+        ? 'Report verified and marked as resolved. Great work!'
+        : `Status updated to ${finalStatus.replace('_', ' ')}.`,
+      status: finalStatus,
+      pending_review: needsAdminReview,
+    });
   } catch (error) {
     console.error('Update status error:', error);
     res.status(500).json({ success: false, message: 'Failed to update status.' });

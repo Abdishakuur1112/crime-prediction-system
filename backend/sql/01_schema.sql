@@ -71,14 +71,18 @@ CREATE TABLE crime_reports (
     longitude DECIMAL(10, 7) NOT NULL,
     description TEXT NOT NULL,
     severity ENUM('P1', 'P2', 'P3', 'P4') NOT NULL,
-    status ENUM('open', 'dispatched', 'in_progress', 'resolved', 'closed') DEFAULT 'open',
+    status ENUM('open', 'dispatched', 'in_progress', 'pending_review', 'resolved', 'closed') DEFAULT 'open',
     occurred_at DATETIME NOT NULL,
     reported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     resolved_at TIMESTAMP NULL,
+    resolved_by INT NULL,
+    resolution_notes TEXT NULL,
+    status_updated_at TIMESTAMP NULL,
     witnesses_count INT DEFAULT 0,
     casualties_count INT DEFAULT 0,
     estimated_loss_usd DECIMAL(10, 2) DEFAULT 0,
     FOREIGN KEY (reported_by) REFERENCES users(id) ON DELETE RESTRICT,
+    FOREIGN KEY (resolved_by) REFERENCES users(id) ON DELETE SET NULL,
     FOREIGN KEY (crime_type_id) REFERENCES crime_types(id) ON DELETE SET NULL,
     FOREIGN KEY (district_id) REFERENCES districts(id) ON DELETE RESTRICT,
     INDEX idx_district (district_id),
@@ -97,7 +101,7 @@ CREATE TABLE alerts (
     recipient_user_id INT NOT NULL,
     message TEXT NOT NULL,
     alert_type ENUM('socket', 'sms', 'email') NOT NULL,
-    category ENUM('new_report', 'critical', 'cluster') DEFAULT 'new_report',
+    category ENUM('new_report', 'critical', 'cluster', 'pending_review') DEFAULT 'new_report',
     district_id INT,
     is_read BOOLEAN DEFAULT FALSE,
     is_sent BOOLEAN DEFAULT FALSE,
@@ -169,5 +173,17 @@ CREATE TABLE audit_logs (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
     INDEX idx_user (user_id),
     INDEX idx_action (action),
+    INDEX idx_created (created_at)
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 9. CHAT MESSAGES TABLE (shared channel — all officers + admins)
+-- =====================================================
+CREATE TABLE chat_messages (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    user_id INT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     INDEX idx_created (created_at)
 ) ENGINE=InnoDB;
