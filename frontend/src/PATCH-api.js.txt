@@ -1,0 +1,22 @@
+// ==========================================================
+// PATCH: frontend/src/services/api.js — v17a updates
+// ==========================================================
+// File-ka kadambeyn (kahor `export default api;`) ku dar:
+
+// ===== SUPER ADMIN =====
+export const superAdminAPI = {
+  listUsers: (params) => api.get('/super-admin/users', { params }),
+  createUser: (data) => api.post('/super-admin/users', data),
+  updateUser: (id, data) => api.put(`/super-admin/users/${id}`, data),
+  suspendUser: (id, reason) => api.post(`/super-admin/users/${id}/suspend`, { reason }),
+  unsuspendUser: (id) => api.post(`/super-admin/users/${id}/unsuspend`),
+  resetPassword: (id, new_password) => api.post(`/super-admin/users/${id}/reset-password`, { new_password }),
+  deleteUser: (id) => api.delete(`/super-admin/users/${id}`),
+  getStats: () => api.get('/super-admin/stats'),
+};
+
+// ===== ACTIVITY LOGS =====
+export const activityLogAPI = {
+  list: (params) => api.get('/activity-logs', { params }),
+  summary: (days = 7) => api.get('/activity-logs/summary', { params: { days } }),
+};

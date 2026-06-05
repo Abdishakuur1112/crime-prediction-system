@@ -12,16 +12,30 @@ import {
 import {
   Dashboard, Description, Map, NotificationsActive, Psychology,
   People, Settings, LightMode, DarkMode, Notifications, Logout,
-  AddCircle, Forum, Campaign, Inbox,
+  AddCircle, Forum, Campaign, Inbox, Shield, AdminPanelSettings, History,
 } from '@mui/icons-material';
 
-// SPF brand colors
 const SPF_NAVY = '#1B3A6B';
 const SPF_NAVY_DARK = '#0F2547';
 const SPF_GOLD = '#C9A961';
-
 const DRAWER_WIDTH = 220;
 
+// ===== SUPER ADMIN MENU (gaar ah — limited scope) =====
+const superAdminMenu = [
+  { section: 'Super Admin', items: [
+    { label: 'System Overview', icon: <Shield />, path: '/admin/system-overview' },
+    { label: 'User Management', icon: <AdminPanelSettings />, path: '/admin/user-management' },
+    { label: 'Activity Logs', icon: <History />, path: '/admin/activity-logs' },
+  ]},
+  { section: 'Communication', items: [
+    { label: 'Messages', icon: <Forum />, path: '/admin/messages' },
+  ]},
+  { section: 'Account', items: [
+    { label: 'Settings', icon: <Settings />, path: '/admin/settings' },
+  ]},
+];
+
+// ===== ADMIN MENU =====
 const adminMenu = [
   { section: 'Operations', items: [
     { label: 'Command center', icon: <Dashboard />, path: '/admin/command-center' },
@@ -42,6 +56,7 @@ const adminMenu = [
   ]},
 ];
 
+// ===== OFFICER MENU =====
 const officerMenu = [
   { section: 'Officer menu', items: [
     { label: 'My dashboard', icon: <Dashboard />, path: '/officer/dashboard' },
@@ -64,11 +79,26 @@ const DashboardLayout = () => {
   const [unreadOrders, setUnreadOrders] = useState(0);
   const [snackbar, setSnackbar] = useState(null);
 
-  const menu = isAdmin ? adminMenu : officerMenu;
+  const isSuperAdmin = user?.role === 'super_admin';
+
+  // Super Admin gets ONLY super admin menu (no admin/officer items)
+  // Admin gets admin menu only
+  // Officer gets officer menu only
+  let menu;
+  if (isSuperAdmin) {
+    menu = superAdminMenu;
+  } else if (isAdmin) {
+    menu = adminMenu;
+  } else {
+    menu = officerMenu;
+  }
+
   const badgeCounts = { orders: unreadOrders };
 
   useEffect(() => {
     const fetchCounts = async () => {
+      // Super admin doesn't have an alerts feed of their own
+      if (isSuperAdmin) return;
       try {
         const res = await alertsAPI.list({ limit: 1 });
         setUnreadCount(res.data.unread_count || 0);
@@ -83,7 +113,7 @@ const DashboardLayout = () => {
     fetchCounts();
     const interval = setInterval(fetchCounts, 30000);
     return () => clearInterval(interval);
-  }, [isAdmin]);
+  }, [isAdmin, isSuperAdmin]);
 
   useEffect(() => {
     if (location.pathname === '/officer/orders') {
@@ -94,58 +124,42 @@ const DashboardLayout = () => {
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
-
     const handleNewReport = (data) => {
+      if (isSuperAdmin) return;
       setUnreadCount(c => c + 1);
-      setSnackbar({
-        severity: data.report?.severity === 'P1' ? 'error' : 'warning',
-        message: data.message,
-      });
+      setSnackbar({ severity: data.report?.severity === 'P1' ? 'error' : 'warning', message: data.message });
     };
     const handleCriticalAlert = (data) => {
+      if (isSuperAdmin) return;
       setUnreadCount(c => c + 1);
       setSnackbar({ severity: 'error', message: data.message || 'Critical alert' });
     };
     const handleClusterAlert = (data) => {
+      if (isSuperAdmin) return;
       setUnreadCount(c => c + 1);
       setSnackbar({ severity: 'warning', message: data.message || 'Crime cluster detected' });
     };
     const handlePendingReview = (data) => {
+      if (isSuperAdmin) return;
       setUnreadCount(c => c + 1);
-      setSnackbar({
-        severity: 'info',
-        message: data.message ||
-          `${data.officer_name} marked ${data.report_code} as resolved. Please verify.`,
-      });
+      setSnackbar({ severity: 'info', message: data.message || `${data.officer_name} marked ${data.report_code} as resolved.` });
     };
     const handleNewOrder = (data) => {
       setUnreadOrders(c => c + 1);
-      setSnackbar({
-        severity: data.priority === 'urgent' ? 'error' : 'info',
-        message: data.priority === 'urgent'
-          ? `🚨 URGENT order from ${data.from}: ${data.subject}`
-          : `New order from ${data.from}: ${data.subject}`,
-      });
+      setSnackbar({ severity: data.priority === 'urgent' ? 'error' : 'info',
+        message: data.priority === 'urgent' ? `🚨 URGENT order from ${data.from}: ${data.subject}` : `New order from ${data.from}: ${data.subject}` });
     };
     const handleOrderReply = (data) => {
-      const labelMap = {
-        yes_sir: '✅ Yes Sir',
-        acknowledged: '👍 Acknowledged',
-        need_info: '❓ Needs more info',
-      };
-      setSnackbar({
-        severity: data.reply_status === 'need_info' ? 'warning' : 'success',
-        message: `${data.officer_name} → ${labelMap[data.reply_status] || data.reply_status}: ${data.order_subject}`,
-      });
+      const labelMap = { yes_sir: '✅ Yes Sir', acknowledged: '👍 Acknowledged', need_info: '❓ Needs info' };
+      setSnackbar({ severity: data.reply_status === 'need_info' ? 'warning' : 'success',
+        message: `${data.officer_name} → ${labelMap[data.reply_status] || data.reply_status}: ${data.order_subject}` });
     };
-
     socket.on('new_report', handleNewReport);
     socket.on('critical_alert', handleCriticalAlert);
     socket.on('cluster_alert', handleClusterAlert);
     socket.on('pending_review_alert', handlePendingReview);
     socket.on('new_order', handleNewOrder);
     socket.on('order_reply', handleOrderReply);
-
     return () => {
       socket.off('new_report', handleNewReport);
       socket.off('critical_alert', handleCriticalAlert);
@@ -154,30 +168,26 @@ const DashboardLayout = () => {
       socket.off('new_order', handleNewOrder);
       socket.off('order_reply', handleOrderReply);
     };
-  }, []);
+  }, [isSuperAdmin]);
 
-  const initials = user?.full_name
-    ?.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase() || '?';
+  const initials = user?.full_name?.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase() || '?';
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
-      {/* Top "classified" bar */}
+      {/* Top status bar */}
       <Box sx={{
         position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1300,
         bgcolor: mode === 'light' ? '#0F2547' : '#08172E',
-        color: SPF_GOLD,
-        borderBottom: `1px solid ${SPF_GOLD}40`,
-        px: 2, py: 0.5,
-        display: 'flex', justifyContent: 'space-between',
-        fontSize: 10, letterSpacing: 0.5,
-        fontFamily: 'JetBrains Mono, monospace',
+        color: SPF_GOLD, borderBottom: `1px solid ${SPF_GOLD}40`,
+        px: 2, py: 0.5, display: 'flex', justifyContent: 'space-between',
+        fontSize: 10, letterSpacing: 0.5, fontFamily: 'JetBrains Mono, monospace',
       }}>
         <Box sx={{ display: 'flex', gap: 2 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#22C55E' }} />
             System online
           </Box>
-          {unreadCount > 0 && (
+          {unreadCount > 0 && !isSuperAdmin && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
               {unreadCount} active alerts
@@ -192,78 +202,55 @@ const DashboardLayout = () => {
         </Box>
       </Box>
 
-      {/* Main app bar — navy gradient */}
+      {/* Main app bar */}
       <AppBar position="fixed" elevation={0} sx={{
         top: 28, width: '100%',
         background: `linear-gradient(135deg, ${SPF_NAVY} 0%, ${SPF_NAVY_DARK} 100%)`,
-        color: 'white',
-        borderBottom: `2px solid ${SPF_GOLD}`,
+        color: 'white', borderBottom: `2px solid ${SPF_GOLD}`,
       }}>
         <Toolbar variant="dense" sx={{ minHeight: 60 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexGrow: 1 }}>
-            {/* SPF Logo */}
             <Box sx={{
               width: 44, height: 44, borderRadius: '50%',
-              bgcolor: 'rgba(255,255,255,0.95)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              border: `2px solid ${SPF_GOLD}`,
-              boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+              bgcolor: 'rgba(255,255,255,0.95)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              border: `2px solid ${SPF_GOLD}`, boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
             }}>
-              <Box component="img" src="/spf_logo.png" alt="SPF"
-                sx={{ width: 34, height: 34, objectFit: 'contain' }} />
+              <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 34, height: 34, objectFit: 'contain' }} />
             </Box>
             <Box>
               <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'white' }}>
                 Crime Intelligence Platform
               </Typography>
-              <Typography sx={{
-                fontSize: 9, letterSpacing: 2, textTransform: 'uppercase',
-                color: SPF_GOLD, fontWeight: 500,
-              }}>
-                Somali Police Force · {isAdmin ? 'Operations Command' : 'Field Terminal'}
+              <Typography sx={{ fontSize: 9, letterSpacing: 2, textTransform: 'uppercase', color: SPF_GOLD, fontWeight: 500 }}>
+                Somali Police Force · {isSuperAdmin ? 'System Administration' : isAdmin ? 'Operations Command' : 'Field Terminal'}
               </Typography>
             </Box>
           </Box>
 
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <ToggleButtonGroup
-              value={mode} exclusive size="small"
+            <ToggleButtonGroup value={mode} exclusive size="small"
               onChange={(e, val) => val && val !== mode && toggleTheme()}
-              sx={{
-                '& .MuiToggleButton-root': {
-                  px: 1.2, py: 0.3, fontSize: 10,
-                  color: 'rgba(255,255,255,0.7)',
-                  borderColor: 'rgba(255,255,255,0.2)',
-                  '&.Mui-selected': {
-                    bgcolor: 'rgba(255,255,255,0.15)',
-                    color: 'white',
-                  },
-                },
-              }}
-            >
+              sx={{ '& .MuiToggleButton-root': { px: 1.2, py: 0.3, fontSize: 10,
+                color: 'rgba(255,255,255,0.7)', borderColor: 'rgba(255,255,255,0.2)',
+                '&.Mui-selected': { bgcolor: 'rgba(255,255,255,0.15)', color: 'white' } } }}>
               <ToggleButton value="light"><LightMode sx={{ fontSize: 14, mr: 0.5 }} /> Light</ToggleButton>
               <ToggleButton value="dark"><DarkMode sx={{ fontSize: 14, mr: 0.5 }} /> Dark</ToggleButton>
             </ToggleButtonGroup>
 
-            <Tooltip title={`${unreadCount} unread alerts`}>
-              <IconButton size="small" onClick={() => navigate(isAdmin ? '/admin/alerts' : '/officer/alerts')}
-                sx={{ color: 'white' }}>
-                <Badge badgeContent={unreadCount} color="error">
-                  <Notifications sx={{ fontSize: 20 }} />
-                </Badge>
-              </IconButton>
-            </Tooltip>
+            {!isSuperAdmin && (
+              <Tooltip title={`${unreadCount} unread alerts`}>
+                <IconButton size="small" onClick={() => navigate(isAdmin ? '/admin/alerts' : '/officer/alerts')} sx={{ color: 'white' }}>
+                  <Badge badgeContent={unreadCount} color="error">
+                    <Notifications sx={{ fontSize: 20 }} />
+                  </Badge>
+                </IconButton>
+              </Tooltip>
+            )}
 
-            <Box sx={{
-              display: 'flex', alignItems: 'center', gap: 1,
-              px: 1.5, py: 0.5, borderRadius: 0.5,
-              bgcolor: 'rgba(0,0,0,0.2)',
-              border: `1px solid ${SPF_GOLD}40`,
-            }}>
-              <Avatar sx={{
-                width: 26, height: 26, fontSize: 10, fontWeight: 600,
-                bgcolor: SPF_GOLD, color: SPF_NAVY_DARK,
-              }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, borderRadius: 0.5,
+              bgcolor: 'rgba(0,0,0,0.2)', border: `1px solid ${SPF_GOLD}40` }}>
+              <Avatar sx={{ width: 26, height: 26, fontSize: 10, fontWeight: 600,
+                bgcolor: SPF_GOLD, color: SPF_NAVY_DARK }}>
                 {initials}
               </Avatar>
               <Box>
@@ -271,7 +258,7 @@ const DashboardLayout = () => {
                   {user?.rank} {user?.full_name?.split(' ')[0]}
                 </Typography>
                 <Typography sx={{ fontSize: 9, color: SPF_GOLD, lineHeight: 1.2, fontFamily: 'JetBrains Mono, monospace' }}>
-                  {user?.service_id}
+                  {user?.service_id} {isSuperAdmin && '· SA'}
                 </Typography>
               </Box>
             </Box>
@@ -286,24 +273,22 @@ const DashboardLayout = () => {
       </AppBar>
 
       {/* Sidebar */}
-      <Drawer
-        variant="permanent"
-        sx={{
-          width: DRAWER_WIDTH,
-          flexShrink: 0,
-          '& .MuiDrawer-paper': {
-            width: DRAWER_WIDTH, boxSizing: 'border-box',
-            mt: '88px', height: 'calc(100% - 88px)',
-            bgcolor: 'background.paper', borderRight: '1px solid', borderColor: 'divider',
-          },
-        }}
-      >
+      <Drawer variant="permanent" sx={{
+        width: DRAWER_WIDTH, flexShrink: 0,
+        '& .MuiDrawer-paper': {
+          width: DRAWER_WIDTH, boxSizing: 'border-box',
+          mt: '88px', height: 'calc(100% - 88px)',
+          bgcolor: 'background.paper', borderRight: '1px solid', borderColor: 'divider',
+        },
+      }}>
         <List dense sx={{ p: 1 }}>
           {menu.map((section, si) => (
             <Box key={si}>
               <Typography sx={{
                 fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase',
-                color: 'text.disabled', fontWeight: 500, px: 1.5, pt: 1.2, pb: 0.5,
+                color: section.section === 'Super Admin' ? '#92400E' : 'text.disabled',
+                fontWeight: section.section === 'Super Admin' ? 600 : 500,
+                px: 1.5, pt: 1.2, pb: 0.5,
               }}>
                 {section.section}
               </Typography>
@@ -312,20 +297,16 @@ const DashboardLayout = () => {
                 const badge = item.badgeKey ? badgeCounts[item.badgeKey] : 0;
                 return (
                   <ListItem key={item.path} disablePadding>
-                    <ListItemButton
-                      onClick={() => navigate(item.path)}
+                    <ListItemButton onClick={() => navigate(item.path)}
                       sx={{
                         borderRadius: 0.5,
                         borderLeft: '2px solid',
                         borderLeftColor: active ? SPF_GOLD : 'transparent',
-                        bgcolor: active
-                          ? (mode === 'light' ? '#EEF2F8' : 'rgba(201, 169, 97, 0.08)')
-                          : 'transparent',
+                        bgcolor: active ? (mode === 'light' ? '#EEF2F8' : 'rgba(201, 169, 97, 0.08)') : 'transparent',
                         color: active ? SPF_NAVY : 'text.secondary',
                         '&:hover': { bgcolor: 'action.hover' },
                         py: 0.8, px: 1.2,
-                      }}
-                    >
+                      }}>
                       <ListItemIcon sx={{ minWidth: 32, color: 'inherit' }}>
                         {badge > 0 ? (
                           <Badge badgeContent={badge} color="error" overlap="circular"
@@ -347,16 +328,12 @@ const DashboardLayout = () => {
           ))}
         </List>
 
-        {/* Sidebar footer — motto */}
         <Box sx={{
           position: 'absolute', bottom: 0, left: 0, right: 0,
           p: 1.5, borderTop: '1px solid', borderColor: 'divider',
           textAlign: 'center', bgcolor: mode === 'light' ? '#F4F7FA' : 'background.default',
         }}>
-          <Typography sx={{
-            fontSize: 9, letterSpacing: 1, color: SPF_NAVY,
-            fontStyle: 'italic', fontWeight: 500,
-          }}>
+          <Typography sx={{ fontSize: 9, letterSpacing: 1, color: SPF_NAVY, fontStyle: 'italic', fontWeight: 500 }}>
             Kahortag iyo U adeegid
           </Typography>
           <Typography sx={{ fontSize: 8, color: 'text.disabled', mt: 0.2 }}>
@@ -365,7 +342,6 @@ const DashboardLayout = () => {
         </Box>
       </Drawer>
 
-      {/* Content */}
       <Box component="main" sx={{
         flexGrow: 1, p: 3, mt: '88px',
         width: { sm: `calc(100% - ${DRAWER_WIDTH}px)` },
@@ -374,13 +350,8 @@ const DashboardLayout = () => {
         <Outlet />
       </Box>
 
-      {/* Snackbar */}
-      <Snackbar
-        open={!!snackbar} autoHideDuration={6000}
-        onClose={() => setSnackbar(null)}
-        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
-        sx={{ mt: 6 }}
-      >
+      <Snackbar open={!!snackbar} autoHideDuration={6000} onClose={() => setSnackbar(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }} sx={{ mt: 6 }}>
         {snackbar && (
           <Alert severity={snackbar.severity} onClose={() => setSnackbar(null)} variant="filled">
             {snackbar.message}

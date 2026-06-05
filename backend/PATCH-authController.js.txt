@@ -1,0 +1,113 @@
+// ==========================================================
+// PATCH: backend/controllers/authController.js — v17a updates
+// ==========================================================
+//
+// Tag file-ka: backend/controllers/authController.js
+// Sax-gareey login-ka si uu u sameeyo 2 wax:
+//   1) Log login attempts (success + failure)
+//   2) Diid users la suspended-gareeyay (is_suspended = TRUE)
+//
+// === Ku dar import-ka top-ka file-ka ===
+//
+//     const { logActivity } = require('../middleware/activityLogger');
+//
+// === Login function gudihiisa, sax sidan ===
+//
+// SAX HORE wuxuu u eg yahay sidan:
+//
+//   exports.login = async (req, res) => {
+//     const { email, password } = req.body;
+//     const [users] = await pool.query('SELECT * FROM users WHERE email = ?', [email]);
+//     if (users.length === 0) return res.status(401)...;
+//     const user = users[0];
+//     const valid = await bcrypt.compare(password, user.password);
+//     if (!valid) return res.status(401)...;
+//     ...
+//     return res.json({ success: true, token, user: {...} });
+//   };
+//
+// SAX CUSUB wuxuu noqonayaa sidan:
+//
+//   exports.login = async (req, res) => {
+//     try {
+//       const { email, password } = req.body;
+//
+//       const [users] = await pool.query('SELECT * FROM users WHERE email = ?', [email]);
+//
+//       if (users.length === 0) {
+//         await logActivity({
+//           req,
+//           actionType: 'login_failed',
+//           description: `Failed login attempt for: ${email}`,
+//           status: 'failure',
+//           details: { reason: 'user_not_found', email },
+//         });
+//         return res.status(401).json({ success: false, message: 'Invalid credentials.' });
+//       }
+//
+//       const user = users[0];
+//
+//       // ⭐ NEW: Check suspension
+//       if (user.is_suspended) {
+//         await logActivity({
+//           req,
+//           actionType: 'login_failed',
+//           description: `Suspended user attempted login: ${user.full_name}`,
+//           status: 'failure',
+//           details: { reason: 'suspended', user_id: user.id },
+//         });
+//         return res.status(403).json({
+//           success: false,
+//           message: 'Account suspended. Contact super admin.',
+//         });
+//       }
+//
+//       const valid = await bcrypt.compare(password, user.password);
+//       if (!valid) {
+//         await logActivity({
+//           req,
+//           actionType: 'login_failed',
+//           description: `Wrong password for: ${user.full_name}`,
+//           status: 'failure',
+//           details: { reason: 'wrong_password', user_id: user.id },
+//         });
+//         return res.status(401).json({ success: false, message: 'Invalid credentials.' });
+//       }
+//
+//       // ⭐ NEW: Update last active
+//       await pool.query('UPDATE users SET last_active_at = NOW() WHERE id = ?', [user.id]);
+//
+//       const token = jwt.sign(
+//         { id: user.id, role: user.role, email: user.email },
+//         process.env.JWT_SECRET || 'your-secret-key',
+//         { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+//       );
+//
+//       // Attach user to req for activity log
+//       req.user = user;
+//
+//       await logActivity({
+//         req,
+//         actionType: 'login',
+//         description: `Logged in: ${user.full_name} (${user.role})`,
+//       });
+//
+//       return res.json({
+//         success: true,
+//         token,
+//         user: {
+//           id: user.id,
+//           service_id: user.service_id,
+//           full_name: user.full_name,
+//           email: user.email,
+//           role: user.role,
+//           rank: user.rank,
+//           district_id: user.district_id,
+//           must_change_password: user.must_change_password, // ⭐ NEW
+//         },
+//       });
+//     } catch (err) {
+//       console.error('Login error:', err);
+//       return res.status(500).json({ success: false, message: 'Login failed.' });
+//     }
+//   };

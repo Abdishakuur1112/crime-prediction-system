@@ -1,0 +1,41 @@
+// ==========================================================
+// PATCH: backend/server.js — v17a updates
+// ==========================================================
+//
+// Tag file-ka: backend/server.js
+// Ku dar tallaabooyinkan:
+//
+// === 1) Imports section (top of file) ku dar ===
+//
+//     const superAdminRoutes = require('./routes/superAdminRoutes');
+//     const activityLogRoutes = require('./routes/activityLogRoutes');
+//
+// === 2) Routes section (halka other app.use('/api/...') jiraan) ku dar ===
+//
+//     app.use('/api/super-admin', superAdminRoutes);
+//     app.use('/api/activity-logs', activityLogRoutes);
+//
+// === Tusaale: file-ka kadib waxa uu u eeg yahay sidan ===
+//
+// const authRoutes = require('./routes/authRoutes');
+// const usersRoutes = require('./routes/usersRoutes');
+// const reportsRoutes = require('./routes/reportsRoutes');
+// const analyticsRoutes = require('./routes/analyticsRoutes');
+// const alertsRoutes = require('./routes/alertsRoutes');
+// const chatRoutes = require('./routes/chatRoutes');
+// const ordersRoutes = require('./routes/ordersRoutes');
+// const superAdminRoutes = require('./routes/superAdminRoutes');   // ⭐ CUSUB
+// const activityLogRoutes = require('./routes/activityLogRoutes'); // ⭐ CUSUB
+//
+// ...
+//
+// app.use('/api/auth', authRoutes);
+// app.use('/api/users', usersRoutes);
+// app.use('/api/reports', reportsRoutes);
+// app.use('/api', analyticsRoutes);
+// app.use('/api/alerts', alertsRoutes);
+// app.use('/api/chat', chatRoutes);
+// app.use('/api/orders', ordersRoutes);
+// app.use('/api/super-admin', superAdminRoutes);    // ⭐ CUSUB
+// app.use('/api/activity-logs', activityLogRoutes); // ⭐ CUSUB
+//

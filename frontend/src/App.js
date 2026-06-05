@@ -19,7 +19,12 @@ import AlertsPage from './pages/AlertsPage';
 import ChatPage from './pages/ChatPage';
 import SettingsPage from './pages/SettingsPage';
 
-const PrivateRoute = ({ children, adminOnly }) => {
+// ⭐ NEW v17a pages
+import UserManagementPage from './pages/superadmin/UserManagementPage';
+import ActivityLogsPage from './pages/superadmin/ActivityLogsPage';
+import SystemOverviewPage from './pages/superadmin/SystemOverviewPage';
+
+const PrivateRoute = ({ children, adminOnly, superAdminOnly }) => {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -31,7 +36,8 @@ const PrivateRoute = ({ children, adminOnly }) => {
   }
 
   if (!user) return <Navigate to="/login" />;
-  if (adminOnly && user.role !== 'admin') return <Navigate to="/officer/dashboard" />;
+  if (superAdminOnly && user.role !== 'super_admin') return <Navigate to="/officer/dashboard" />;
+  if (adminOnly && !['admin', 'super_admin'].includes(user.role)) return <Navigate to="/officer/dashboard" />;
   return children;
 };
 
@@ -39,7 +45,9 @@ const HomeRedirect = () => {
   const { user, loading } = useAuth();
   if (loading) return null;
   if (!user) return <Navigate to="/login" />;
-  return <Navigate to={user.role === 'admin' ? '/admin/command-center' : '/officer/dashboard'} />;
+  if (user.role === 'super_admin') return <Navigate to="/admin/system-overview" />;
+  if (user.role === 'admin') return <Navigate to="/admin/command-center" />;
+  return <Navigate to="/officer/dashboard" />;
 };
 
 function App() {
@@ -51,7 +59,7 @@ function App() {
             <Route path="/" element={<HomeRedirect />} />
             <Route path="/login" element={<LoginPage />} />
 
-            {/* Admin routes */}
+            {/* Admin + Super Admin routes */}
             <Route path="/admin" element={<PrivateRoute adminOnly><DashboardLayout /></PrivateRoute>}>
               <Route path="command-center" element={<CommandCenter />} />
               <Route path="reports" element={<ReportsPage />} />
@@ -62,6 +70,10 @@ function App() {
               <Route path="send-order" element={<SendOrderPage />} />
               <Route path="messages" element={<ChatPage />} />
               <Route path="settings" element={<SettingsPage />} />
+              {/* Super Admin only */}
+              <Route path="system-overview" element={<SystemOverviewPage />} />
+              <Route path="user-management" element={<UserManagementPage />} />
+              <Route path="activity-logs" element={<ActivityLogsPage />} />
             </Route>
 
             {/* Officer routes */}

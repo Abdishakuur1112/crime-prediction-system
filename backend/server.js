@@ -19,6 +19,9 @@ const analyticsRoutes = require('./routes/analyticsRoutes');
 const alertsRoutes = require('./routes/alertsRoutes');
 const chatRoutes = require('./routes/chatRoutes');
 const ordersRoutes = require('./routes/ordersRoutes');
+const superAdminRoutes = require('./routes/superAdminRoutes');
+const activityLogRoutes = require('./routes/activityLogRoutes');
+const autoActivityLogger = require('./middleware/autoActivityLogger');
 
 const PORT = process.env.PORT || 5000;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
@@ -62,6 +65,7 @@ app.get('/health', (req, res) => {
 });
 
 // API routes
+app.use('/api', autoActivityLogger);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/reports', reportsRoutes);
@@ -69,6 +73,8 @@ app.use('/api', analyticsRoutes); // includes /api/predictions/* and /api/analyt
 app.use('/api/alerts', alertsRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/orders', ordersRoutes);
+app.use('/api/super-admin', superAdminRoutes);
+app.use('/api/activity-logs', activityLogRoutes);
 
 // 404
 app.use((req, res) => {

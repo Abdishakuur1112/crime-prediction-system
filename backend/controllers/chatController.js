@@ -28,6 +28,14 @@ const listMessages = async (req, res) => {
     query += ' ORDER BY m.id DESC LIMIT ?';
     params.push(limit);
 
+    
+    if (!['admin', 'super_admin'].includes(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Chat is restricted to administrators only.',
+      });
+    }
+
     const [rows] = await pool.query(query, params);
     // Return oldest-first for chronological rendering
     res.json({ success: true, messages: rows.reverse() });
