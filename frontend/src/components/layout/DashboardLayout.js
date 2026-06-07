@@ -13,6 +13,7 @@ import {
   Dashboard, Description, Map, NotificationsActive, Psychology,
   People, Settings, LightMode, DarkMode, Notifications, Logout,
   AddCircle, Forum, Campaign, Inbox, Shield, AdminPanelSettings, History,
+  Star,
 } from '@mui/icons-material';
 
 const SPF_NAVY = '#1B3A6B';
@@ -20,7 +21,7 @@ const SPF_NAVY_DARK = '#0F2547';
 const SPF_GOLD = '#C9A961';
 const DRAWER_WIDTH = 220;
 
-// ===== SUPER ADMIN MENU (gaar ah — limited scope) =====
+// ===== SUPER ADMIN MENU =====
 const superAdminMenu = [
   { section: 'Super Admin', items: [
     { label: 'System Overview', icon: <Shield />, path: '/admin/system-overview' },
@@ -56,17 +57,26 @@ const adminMenu = [
   ]},
 ];
 
+// ===== COMMANDER MENU =====
+const commanderMenu = [
+  { section: 'Commander menu', items: [
+    { label: 'My Assignments', icon: <Star />, path: '/commander/dashboard' },
+    { label: 'Settings', icon: <Settings />, path: '/commander/settings' },
+  ]},
+];
+
 // ===== OFFICER MENU =====
 const officerMenu = [
   { section: 'Officer menu', items: [
     { label: 'My dashboard', icon: <Dashboard />, path: '/officer/dashboard' },
     { label: 'File new report', icon: <AddCircle />, path: '/officer/submit-report' },
     { label: 'My reports', icon: <Description />, path: '/officer/my-reports' },
+    { label: 'Incoming Reports', icon: <Inbox />, path: '/officer/incoming-reports' },
+    { label: 'Manage Commanders', icon: <People />, path: '/officer/manage-commanders' },
     { label: 'District map', icon: <Map />, path: '/officer/district-map' },
     { label: 'Alerts', icon: <NotificationsActive />, path: '/officer/alerts' },
     { label: 'Orders', icon: <Inbox />, path: '/officer/orders', badgeKey: 'orders' },
     { label: 'Messages', icon: <Forum />, path: '/officer/messages' },
-    { label: 'Incoming Reports', icon: <Inbox />, path: '/officer/incoming-reports' },
     { label: 'Settings', icon: <Settings />, path: '/officer/settings' },
   ]},
 ];
@@ -81,15 +91,16 @@ const DashboardLayout = () => {
   const [snackbar, setSnackbar] = useState(null);
 
   const isSuperAdmin = user?.role === 'super_admin';
+  const isCommander = user?.role === 'commander';
 
-  // Super Admin gets ONLY super admin menu (no admin/officer items)
-  // Admin gets admin menu only
-  // Officer gets officer menu only
+  // Pick menu based on role
   let menu;
   if (isSuperAdmin) {
     menu = superAdminMenu;
   } else if (isAdmin) {
     menu = adminMenu;
+  } else if (isCommander) {
+    menu = commanderMenu;
   } else {
     menu = officerMenu;
   }
@@ -98,8 +109,7 @@ const DashboardLayout = () => {
 
   useEffect(() => {
     const fetchCounts = async () => {
-      // Super admin doesn't have an alerts feed of their own
-      if (isSuperAdmin) return;
+      if (isSuperAdmin || isCommander) return;
       try {
         const res = await alertsAPI.list({ limit: 1 });
         setUnreadCount(res.data.unread_count || 0);
@@ -114,7 +124,7 @@ const DashboardLayout = () => {
     fetchCounts();
     const interval = setInterval(fetchCounts, 30000);
     return () => clearInterval(interval);
-  }, [isAdmin, isSuperAdmin]);
+  }, [isAdmin, isSuperAdmin, isCommander]);
 
   useEffect(() => {
     if (location.pathname === '/officer/orders') {
@@ -126,7 +136,7 @@ const DashboardLayout = () => {
     const socket = getSocket();
     if (!socket) return;
     const handleNewReport = (data) => {
-      if (isSuperAdmin) return;
+      if (isSuperAdmin || isCommander) return;
       setUnreadCount(c => c + 1);
       setSnackbar({ severity: data.report?.severity === 'P1' ? 'error' : 'warning', message: data.message });
     };
@@ -136,16 +146,17 @@ const DashboardLayout = () => {
       setSnackbar({ severity: 'error', message: data.message || 'Critical alert' });
     };
     const handleClusterAlert = (data) => {
-      if (isSuperAdmin) return;
+      if (isSuperAdmin || isCommander) return;
       setUnreadCount(c => c + 1);
       setSnackbar({ severity: 'warning', message: data.message || 'Crime cluster detected' });
     };
     const handlePendingReview = (data) => {
-      if (isSuperAdmin) return;
+      if (isSuperAdmin || isCommander) return;
       setUnreadCount(c => c + 1);
       setSnackbar({ severity: 'info', message: data.message || `${data.officer_name} marked ${data.report_code} as resolved.` });
     };
     const handleNewOrder = (data) => {
+      if (isCommander) return;
       setUnreadOrders(c => c + 1);
       setSnackbar({ severity: data.priority === 'urgent' ? 'error' : 'info',
         message: data.priority === 'urgent' ? `🚨 URGENT order from ${data.from}: ${data.subject}` : `New order from ${data.from}: ${data.subject}` });
@@ -155,12 +166,25 @@ const DashboardLayout = () => {
       setSnackbar({ severity: data.reply_status === 'need_info' ? 'warning' : 'success',
         message: `${data.officer_name} → ${labelMap[data.reply_status] || data.reply_status}: ${data.order_subject}` });
     };
+    const handleCommanderAssignment = (data) => {
+      // Show only to the targeted commander
+      if (!isCommander) return;
+      if (data.commander_id && user?.id && data.commander_id !== user.id) return;
+      setSnackbar({ severity: 'error', message: data.message });
+    };
+    const handleCommanderCompleted = (data) => {
+      // Show to the dispatching officer
+      if (!data.officer_id || data.officer_id !== user?.id) return;
+      setSnackbar({ severity: 'success', message: data.message });
+    };
     socket.on('new_report', handleNewReport);
     socket.on('critical_alert', handleCriticalAlert);
     socket.on('cluster_alert', handleClusterAlert);
     socket.on('pending_review_alert', handlePendingReview);
     socket.on('new_order', handleNewOrder);
     socket.on('order_reply', handleOrderReply);
+    socket.on('commander_assignment', handleCommanderAssignment);
+    socket.on('commander_completed', handleCommanderCompleted);
     return () => {
       socket.off('new_report', handleNewReport);
       socket.off('critical_alert', handleCriticalAlert);
@@ -168,10 +192,18 @@ const DashboardLayout = () => {
       socket.off('pending_review_alert', handlePendingReview);
       socket.off('new_order', handleNewOrder);
       socket.off('order_reply', handleOrderReply);
+      socket.off('commander_assignment', handleCommanderAssignment);
+      socket.off('commander_completed', handleCommanderCompleted);
     };
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, isCommander, user]);
 
   const initials = user?.full_name?.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase() || '?';
+
+  // Role label for header
+  let roleLabel = 'Field Terminal';
+  if (isSuperAdmin) roleLabel = 'System Administration';
+  else if (isAdmin) roleLabel = 'Operations Command';
+  else if (isCommander) roleLabel = 'Commander Console';
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
@@ -188,7 +220,7 @@ const DashboardLayout = () => {
             <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#22C55E' }} />
             System online
           </Box>
-          {unreadCount > 0 && !isSuperAdmin && (
+          {unreadCount > 0 && !isSuperAdmin && !isCommander && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
               {unreadCount} active alerts
@@ -223,7 +255,7 @@ const DashboardLayout = () => {
                 Crime Intelligence Platform
               </Typography>
               <Typography sx={{ fontSize: 9, letterSpacing: 2, textTransform: 'uppercase', color: SPF_GOLD, fontWeight: 500 }}>
-                Somali Police Force · {isSuperAdmin ? 'System Administration' : isAdmin ? 'Operations Command' : 'Field Terminal'}
+                Somali Police Force · {roleLabel}
               </Typography>
             </Box>
           </Box>
@@ -238,7 +270,7 @@ const DashboardLayout = () => {
               <ToggleButton value="dark"><DarkMode sx={{ fontSize: 14, mr: 0.5 }} /> Dark</ToggleButton>
             </ToggleButtonGroup>
 
-            {!isSuperAdmin && (
+            {!isSuperAdmin && !isCommander && (
               <Tooltip title={`${unreadCount} unread alerts`}>
                 <IconButton size="small" onClick={() => navigate(isAdmin ? '/admin/alerts' : '/officer/alerts')} sx={{ color: 'white' }}>
                   <Badge badgeContent={unreadCount} color="error">
@@ -259,7 +291,7 @@ const DashboardLayout = () => {
                   {user?.rank} {user?.full_name?.split(' ')[0]}
                 </Typography>
                 <Typography sx={{ fontSize: 9, color: SPF_GOLD, lineHeight: 1.2, fontFamily: 'JetBrains Mono, monospace' }}>
-                  {user?.service_id} {isSuperAdmin && '· SA'}
+                  {user?.service_id} {isSuperAdmin && '· SA'}{isCommander && '· CMD'}
                 </Typography>
               </Box>
             </Box>
@@ -287,8 +319,10 @@ const DashboardLayout = () => {
             <Box key={si}>
               <Typography sx={{
                 fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase',
-                color: section.section === 'Super Admin' ? '#92400E' : 'text.disabled',
-                fontWeight: section.section === 'Super Admin' ? 600 : 500,
+                color: section.section === 'Super Admin' ? '#92400E'
+                  : section.section === 'Commander menu' ? '#5B21B6'
+                  : 'text.disabled',
+                fontWeight: (section.section === 'Super Admin' || section.section === 'Commander menu') ? 600 : 500,
                 px: 1.5, pt: 1.2, pb: 0.5,
               }}>
                 {section.section}

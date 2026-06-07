@@ -356,7 +356,39 @@ exports.deleteUser = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
-    await pool.query('DELETE FROM users WHERE id = ?', [id]);
+    // A user may have rows referenced by ON DELETE RESTRICT foreign keys
+    // (crime_reports.reported_by, commander_assignments.commander_id /
+    // .dispatched_by_officer_id). These must be cleared first or the delete
+    // fails. Audit-style FKs (case_history, activity_logs, civilian_messages)
+    // are ON DELETE SET NULL and resolve automatically. Done in a transaction
+    // so a partial failure rolls back.
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      // Reassign crime reports filed by this user to the acting admin
+      // (reported_by is NOT NULL, so it cannot be set to NULL).
+      await conn.query(
+        'UPDATE crime_reports SET reported_by = ? WHERE reported_by = ?',
+        [req.user.id, id]
+      );
+
+      // Remove commander assignments where this user is the commander or the
+      // dispatching officer (both RESTRICT).
+      await conn.query(
+        'DELETE FROM commander_assignments WHERE commander_id = ? OR dispatched_by_officer_id = ?',
+        [id, id]
+      );
+
+      await conn.query('DELETE FROM users WHERE id = ?', [id]);
+
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback();
+      throw txErr;
+    } finally {
+      conn.release();
+    }
 
     await logActivity({
       req,

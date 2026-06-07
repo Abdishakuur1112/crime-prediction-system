@@ -6,7 +6,7 @@ import {
   Chip, IconButton,
 } from '@mui/material';
 import {
-  PhotoCamera, LocationOn, Send, ArrowBack, Warning,
+  PhotoCamera, LocationOn, Send, ArrowBack,
 } from '@mui/icons-material';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -16,12 +16,6 @@ const SPF_GOLD = '#C9A961';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 
-const SEVERITY_OPTIONS = [
-  { value: 'CRITICAL', label: 'CRITICAL', desc: 'Life threatening · Urgent response', color: '#DC2626', bg: '#FEE2E2' },
-  { value: 'HIGH', label: 'HIGH', desc: 'Serious crime in progress', color: '#D97706', bg: '#FED7AA' },
-  { value: 'MEDIUM', label: 'MEDIUM', desc: 'Past crime · No immediate danger', color: '#CA8A04', bg: '#FEF3C7' },
-  { value: 'LOW', label: 'LOW', desc: 'Minor issue · Information only', color: '#16A34A', bg: '#D1FAE5' },
-];
 
 const LocationPicker = ({ position, onChange }) => {
   useMapEvents({
@@ -185,47 +179,6 @@ const PublicReportPage = () => {
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             placeholder="Sharax si tafsilliyan waxa dhacay, marka, halka, iyo cidda ku lugleh..."
           />
-
-          {/* Severity */}
-          <Typography sx={{ fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', color: 'text.secondary', mb: 1, mt: 2 }}>
-            Heerka Khatarta
-          </Typography>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mb: 3 }}>
-            {SEVERITY_OPTIONS.map(opt => (
-              <Paper
-                key={opt.value}
-                onClick={() => setForm({ ...form, severity: opt.value })}
-                sx={{
-                  p: 1.5, cursor: 'pointer',
-                  border: '2px solid',
-                  borderColor: form.severity === opt.value ? opt.color : 'transparent',
-                  bgcolor: form.severity === opt.value ? opt.bg : 'background.paper',
-                  display: 'flex', alignItems: 'center', gap: 2,
-                  transition: 'all 0.2s',
-                }}>
-                <Box sx={{
-                  width: 18, height: 18, borderRadius: '50%',
-                  border: '2px solid', borderColor: opt.color,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  {form.severity === opt.value && (
-                    <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: opt.color }} />
-                  )}
-                </Box>
-                <Box sx={{ flex: 1 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: opt.color }}>
-                    {opt.label}
-                  </Typography>
-                  <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
-                    {opt.desc}
-                  </Typography>
-                </Box>
-                {(opt.value === 'CRITICAL' || opt.value === 'HIGH') && form.severity === opt.value && (
-                  <Warning sx={{ color: opt.color, fontSize: 18 }} />
-                )}
-              </Paper>
-            ))}
-          </Box>
 
           {/* Location */}
           <Typography sx={{ fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', color: 'text.secondary', mb: 1, mt: 2 }}>

@@ -1,0 +1,755 @@
+const { pool } = require('../config/database');
+const bcrypt = require('bcryptjs');
+
+// ===========================================================
+// Helpers
+// ===========================================================
+function getDeadlineMinutes(severity) {
+  const map = { P1: 5, P2: 10, P3: 20, P4: 30 };
+  return map[severity] || 30;
+}
+
+// Log audit trail entry — silent on failure
+async function logCaseHistory({ crime_report_id, actor, action_type, from_status, to_status, comment, metadata }) {
+  try {
+    await pool.query(
+      `INSERT INTO case_history (
+        crime_report_id, actor_user_id, actor_full_name, actor_role,
+        action_type, from_status, to_status, comment, metadata
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        crime_report_id,
+        actor?.id || null,
+        actor?.full_name || null,
+        actor?.role || null,
+        action_type,
+        from_status || null,
+        to_status || null,
+        comment || null,
+        metadata ? JSON.stringify(metadata) : null,
+      ]
+    );
+  } catch (err) {
+    console.warn('[case_history] log failed:', err.message);
+  }
+}
+
+// ===========================================================
+// GET /api/commander/available-commanders/:districtId
+// ===========================================================
+exports.getAvailableCommanders = async (req, res) => {
+  try {
+    const { districtId } = req.params;
+    const [commanders] = await pool.query(
+      `SELECT u.id, u.full_name, u.service_id, u.rank, u.is_available,
+        (SELECT COUNT(*) FROM commander_assignments ca 
+         WHERE ca.commander_id = u.id 
+         AND ca.status IN ('dispatched', 'acknowledged', 'in_progress')) as active_assignments
+      FROM users u
+      WHERE u.role = 'commander' AND u.is_active = TRUE AND u.district_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM commander_assignments ca
+          WHERE ca.commander_id = u.id
+            AND ca.status IN ('dispatched', 'acknowledged', 'in_progress')
+        )
+      ORDER BY u.is_available DESC, u.full_name`,
+      [districtId]
+    );
+    res.json({ success: true, commanders });
+  } catch (err) {
+    console.error('getAvailableCommanders error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load commanders.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/dispatch
+// Officer dispatches a report to a commander
+// ===========================================================
+exports.dispatchToCommander = async (req, res) => {
+  try {
+    const { crime_report_id, commander_id, notes, is_reassignment, previous_assignment_id, severity } = req.body;
+
+    if (!crime_report_id || !commander_id) {
+      return res.status(400).json({ success: false, message: 'crime_report_id and commander_id are required.' });
+    }
+
+    const [reports] = await pool.query(
+      `SELECT id, severity, status, district_id, report_code FROM crime_reports WHERE id = ?`,
+      [crime_report_id]
+    );
+    if (reports.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+    const report = reports[0];
+
+    const [commanders] = await pool.query(
+      `SELECT id, full_name, district_id, is_available FROM users 
+       WHERE id = ? AND role = 'commander' AND is_active = TRUE`,
+      [commander_id]
+    );
+    if (commanders.length === 0) {
+      return res.status(404).json({ success: false, message: 'Commander not found.' });
+    }
+    const commander = commanders[0];
+
+    if (commander.district_id !== report.district_id) {
+      return res.status(400).json({ success: false, message: 'Commander is not in the same district.' });
+    }
+
+    if (!commander.is_available && !is_reassignment) {
+      return res.status(400).json({ success: false, message: 'Commander is off duty.' });
+    }
+
+    // One active case per commander: refuse if they already hold one that is
+    // not yet completed (applies to dispatch and reassignment alike).
+    const [activeRows] = await pool.query(
+      `SELECT COUNT(*) AS cnt FROM commander_assignments
+       WHERE commander_id = ? AND status IN ('dispatched', 'acknowledged', 'in_progress')`,
+      [commander_id]
+    );
+    if (activeRows[0].cnt > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `${commander.full_name} already has an active case. Wait until it is resolved.`,
+      });
+    }
+
+    // Officer assesses severity at dispatch time (civilians no longer set it).
+    // Accept the officer-provided P-level; fall back to the report's current one.
+    const VALID_P = ['P1', 'P2', 'P3', 'P4'];
+    const effectiveSeverity = VALID_P.includes(severity) ? severity : report.severity;
+    if (effectiveSeverity !== report.severity) {
+      await pool.query(
+        `UPDATE crime_reports SET severity = ? WHERE id = ?`,
+        [effectiveSeverity, crime_report_id]
+      );
+    }
+
+    const deadlineMinutes = getDeadlineMinutes(effectiveSeverity);
+
+    const [insertResult] = await pool.query(
+      `INSERT INTO commander_assignments (
+        crime_report_id, commander_id, dispatched_by_officer_id,
+        dispatch_notes, severity_at_dispatch, response_deadline_minutes,
+        is_reassignment, previous_assignment_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        crime_report_id, commander_id, req.user.id,
+        notes || null, effectiveSeverity, deadlineMinutes,
+        is_reassignment || false, previous_assignment_id || null,
+      ]
+    );
+
+    await pool.query(
+      `UPDATE crime_reports SET status = 'dispatched' WHERE id = ?`,
+      [crime_report_id]
+    );
+
+    // Keep the civilian-facing severity label in sync with the officer's
+    // assessment (no-op if this report has no linked civilian report).
+    const P_TO_HUMAN = { P1: 'CRITICAL', P2: 'HIGH', P3: 'MEDIUM', P4: 'LOW' };
+    await pool.query(
+      `UPDATE civilian_reports SET severity = ? WHERE crime_report_id = ?`,
+      [P_TO_HUMAN[effectiveSeverity] || 'MEDIUM', crime_report_id]
+    );
+
+    // On reassignment, retire the prior assignment so it stops appearing as the
+    // active record (avoids duplicate rows in the officer cases list).
+    if (is_reassignment && previous_assignment_id) {
+      await pool.query(
+        `UPDATE commander_assignments SET status = 'reassigned' WHERE id = ?`,
+        [previous_assignment_id]
+      );
+    }
+
+    await logCaseHistory({
+      crime_report_id,
+      actor: req.user,
+      action_type: is_reassignment ? 'reassigned_to_commander' : 'dispatched',
+      from_status: report.status,
+      to_status: 'dispatched',
+      comment: notes || null,
+      metadata: { commander_id, commander_name: commander.full_name, deadline_minutes: deadlineMinutes },
+    });
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('commander_assignment', {
+        assignment_id: insertResult.insertId,
+        commander_id,
+        crime_report_id,
+        severity: effectiveSeverity,
+        deadline_minutes: deadlineMinutes,
+        message: `🚨 New assignment! Respond within ${deadlineMinutes} minutes.`,
+        dispatched_by: req.user.full_name,
+        is_reassignment: is_reassignment || false,
+      });
+    }
+
+    res.status(201).json({
+      success: true,
+      message: `Dispatched to ${commander.full_name}. Deadline: ${deadlineMinutes} minutes.`,
+      assignment_id: insertResult.insertId,
+      deadline_minutes: deadlineMinutes,
+    });
+  } catch (err) {
+    console.error('dispatchToCommander error:', err);
+    res.status(500).json({ success: false, message: 'Failed to dispatch: ' + err.message });
+  }
+};
+
+// ===========================================================
+// GET /api/commander/my-assignments
+// ===========================================================
+exports.getMyAssignments = async (req, res) => {
+  try {
+    if (req.user.role !== 'commander') {
+      return res.status(403).json({ success: false, message: 'Commander role required.' });
+    }
+
+    const [assignments] = await pool.query(
+      `SELECT 
+        ca.id, ca.crime_report_id, ca.status, ca.severity_at_dispatch,
+        ca.response_deadline_minutes, ca.dispatched_at, ca.acknowledged_at,
+        ca.completed_at, ca.dispatch_notes, ca.completion_notes,
+        ca.is_reassignment,
+        cr.report_code, cr.crime_type_text, cr.description, cr.latitude, cr.longitude,
+        cr.sector, cr.status as report_status,
+        d.name as district_name,
+        officer.full_name as dispatched_by_name
+      FROM commander_assignments ca
+      JOIN crime_reports cr ON ca.crime_report_id = cr.id
+      LEFT JOIN districts d ON cr.district_id = d.id
+      LEFT JOIN users officer ON ca.dispatched_by_officer_id = officer.id
+      WHERE ca.commander_id = ?
+      ORDER BY 
+        FIELD(ca.status, 'dispatched', 'acknowledged', 'in_progress', 'completed', 'timed_out', 'reassigned'),
+        ca.dispatched_at DESC
+      LIMIT 50`,
+      [req.user.id]
+    );
+
+    res.json({ success: true, assignments });
+  } catch (err) {
+    console.error('getMyAssignments error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load assignments.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/assignments/:id/acknowledge
+// Commander "Start Investigation" — moves to under_investigation
+// ===========================================================
+exports.acknowledgeAssignment = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const [rows] = await pool.query(
+      `SELECT * FROM commander_assignments WHERE id = ? AND commander_id = ?`,
+      [id, req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    }
+
+    if (rows[0].status !== 'dispatched') {
+      return res.status(400).json({ success: false, message: `Already ${rows[0].status}.` });
+    }
+
+    await pool.query(
+      `UPDATE commander_assignments SET status = 'in_progress', acknowledged_at = NOW() WHERE id = ?`,
+      [id]
+    );
+
+    // ⭐ Set crime_report status to 'in_progress' (Under Investigation)
+    await pool.query(
+      `UPDATE crime_reports SET status = 'in_progress' WHERE id = ?`,
+      [rows[0].crime_report_id]
+    );
+
+    await logCaseHistory({
+      crime_report_id: rows[0].crime_report_id,
+      actor: req.user,
+      action_type: 'investigation_started',
+      from_status: 'dispatched',
+      to_status: 'in_progress',
+      comment: 'Commander started investigation',
+    });
+
+    // Notify officer
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('investigation_started', {
+        crime_report_id: rows[0].crime_report_id,
+        commander_name: req.user.full_name,
+        officer_id: rows[0].dispatched_by_officer_id,
+        message: `Commander ${req.user.full_name} started investigation.`,
+      });
+    }
+
+    res.json({ success: true, message: 'Investigation started. Status: Under Investigation.' });
+  } catch (err) {
+    console.error('acknowledgeAssignment error:', err);
+    res.status(500).json({ success: false, message: 'Failed to start.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/assignments/:id/complete
+// Commander resolves → triggers civilian notification automatically
+// ===========================================================
+exports.completeAssignment = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { completion_notes } = req.body;
+
+    const [rows] = await pool.query(
+      `SELECT * FROM commander_assignments WHERE id = ? AND commander_id = ?`,
+      [id, req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    }
+
+    const assignment = rows[0];
+    if (!['acknowledged', 'in_progress'].includes(assignment.status)) {
+      return res.status(400).json({ success: false, message: `Cannot complete — status is ${assignment.status}.` });
+    }
+
+    await pool.query(
+      `UPDATE commander_assignments SET status = 'completed', completed_at = NOW(), completion_notes = ? WHERE id = ?`,
+      [completion_notes || null, id]
+    );
+
+    // ⭐ Set crime_report to resolved + notify civilian automatically
+    await pool.query(
+      `UPDATE crime_reports 
+       SET status = 'resolved', resolved_at = NOW(), resolved_by = ?, resolution_notes = ?
+       WHERE id = ?`,
+      [req.user.id, completion_notes || 'Resolved by commander', assignment.crime_report_id]
+    );
+
+    await logCaseHistory({
+      crime_report_id: assignment.crime_report_id,
+      actor: req.user,
+      action_type: 'case_resolved',
+      from_status: 'in_progress',
+      to_status: 'resolved',
+      comment: completion_notes,
+    });
+
+    // Auto-notify civilian if linked
+    const [civilianLink] = await pool.query(
+      `SELECT id FROM civilian_reports WHERE crime_report_id = ?`,
+      [assignment.crime_report_id]
+    );
+
+    if (civilianLink.length > 0) {
+      const civilianId = civilianLink[0].id;
+      await pool.query(
+        `UPDATE civilian_reports
+         SET status = 'resolved', resolved_at = NOW(),
+             feedback_satisfied = NULL, feedback_text = NULL, feedback_at = NULL
+         WHERE id = ?`,
+        [civilianId]
+      );
+      await pool.query(
+        `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
+         VALUES (?, 'police', ?, ?, ?)`,
+        [
+          civilianId, req.user.id, req.user.full_name,
+          `Mahadsanid! Arrintaada waa la xaliyay. Fadlan na sii feedback-kaaga.`,
+        ]
+      );
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('commander_completed', {
+        assignment_id: id,
+        crime_report_id: assignment.crime_report_id,
+        officer_id: assignment.dispatched_by_officer_id,
+        commander_name: req.user.full_name,
+        message: `${req.user.full_name} resolved case. Civilian has been notified.`,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Case resolved. Civilian has been notified automatically.',
+    });
+  } catch (err) {
+    console.error('completeAssignment error:', err);
+    res.status(500).json({ success: false, message: 'Failed to complete.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/toggle-availability
+// ===========================================================
+exports.toggleAvailability = async (req, res) => {
+  try {
+    if (req.user.role !== 'commander') {
+      return res.status(403).json({ success: false, message: 'Commander role required.' });
+    }
+    const { is_available } = req.body;
+    await pool.query(`UPDATE users SET is_available = ? WHERE id = ?`, [is_available ? 1 : 0, req.user.id]);
+    res.json({
+      success: true,
+      is_available: !!is_available,
+      message: is_available ? 'You are now ON DUTY.' : 'You are now OFF DUTY.',
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Failed to update.' });
+  }
+};
+
+// ===========================================================
+// GET /api/commander/performance
+// ===========================================================
+exports.getMyPerformance = async (req, res) => {
+  try {
+    if (req.user.role !== 'commander') {
+      return res.status(403).json({ success: false, message: 'Commander role required.' });
+    }
+    const [stats] = await pool.query(
+      `SELECT 
+        COUNT(*) as total_assignments,
+        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed,
+        SUM(CASE WHEN status IN ('dispatched','acknowledged','in_progress') THEN 1 ELSE 0 END) as active,
+        SUM(CASE WHEN status = 'timed_out' THEN 1 ELSE 0 END) as timed_out,
+        AVG(CASE WHEN acknowledged_at IS NOT NULL 
+            THEN TIMESTAMPDIFF(SECOND, dispatched_at, acknowledged_at) 
+            ELSE NULL END) as avg_ack_seconds
+      FROM commander_assignments WHERE commander_id = ?`,
+      [req.user.id]
+    );
+    res.json({ success: true, performance: stats[0] });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Failed to load performance.' });
+  }
+};
+
+// ===========================================================
+// GET /api/commander/officer-cases
+// Officer views cases by status (investigating, resolved, disputed)
+// Query: ?status=in_progress|resolved|disputed
+// ===========================================================
+exports.getOfficerCases = async (req, res) => {
+  try {
+    const { status } = req.query;
+
+    let statusFilter = '';
+    const params = [req.user.id];
+    if (status === 'investigating') {
+      statusFilter = `AND cr.status = 'in_progress'`;
+    } else if (status === 'resolved') {
+      statusFilter = `AND cr.status = 'resolved'`;
+    } else if (status === 'disputed') {
+      statusFilter = `AND cr.status = 'disputed'`;
+    }
+
+    const [rows] = await pool.query(
+      `SELECT 
+        cr.id, cr.report_code, cr.crime_type_text, cr.description, cr.severity,
+        cr.status, cr.occurred_at, cr.resolved_at, cr.district_id,
+        cr.resolution_notes,
+        d.name as district_name,
+        ca.id as assignment_id, ca.status as assignment_status,
+        ca.completion_notes, ca.commander_id, ca.dispatched_at, ca.completed_at,
+        commander.full_name as commander_name,
+        commander.rank as commander_rank,
+        civ.id as civilian_id, civ.submission_code, civ.feedback_satisfied, civ.feedback_text
+      FROM crime_reports cr
+      JOIN commander_assignments ca ON ca.crime_report_id = cr.id
+      LEFT JOIN users commander ON ca.commander_id = commander.id
+      LEFT JOIN districts d ON cr.district_id = d.id
+      LEFT JOIN civilian_reports civ ON civ.crime_report_id = cr.id
+      WHERE ca.dispatched_by_officer_id = ?
+        ${statusFilter}
+      ORDER BY cr.occurred_at DESC
+      LIMIT 100`,
+      params
+    );
+
+    res.json({ success: true, cases: rows });
+  } catch (err) {
+    console.error('getOfficerCases error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load cases.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/cases/:reportId/officer-close
+// Officer closes a disputed case without reassigning (final decision)
+// ===========================================================
+exports.officerCloseCase = async (req, res) => {
+  try {
+    const { reportId } = req.params;
+    const { comment } = req.body;
+
+    const [rows] = await pool.query(`SELECT status FROM crime_reports WHERE id = ?`, [reportId]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+
+    await pool.query(
+      `UPDATE crime_reports SET status = 'closed', resolved_at = NOW() WHERE id = ?`,
+      [reportId]
+    );
+
+    await logCaseHistory({
+      crime_report_id: parseInt(reportId),
+      actor: req.user,
+      action_type: 'officer_closed',
+      from_status: rows[0].status,
+      to_status: 'closed',
+      comment: comment || 'Officer closed case after dispute review',
+    });
+
+    // Update civilian record + message
+    const [civilianLink] = await pool.query(
+      `SELECT id FROM civilian_reports WHERE crime_report_id = ?`,
+      [reportId]
+    );
+    if (civilianLink.length > 0) {
+      await pool.query(
+        `UPDATE civilian_reports SET status = 'resolved' WHERE id = ?`,
+        [civilianLink[0].id]
+      );
+      await pool.query(
+        `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
+         VALUES (?, 'police', ?, ?, ?)`,
+        [civilianLink[0].id, req.user.id, req.user.full_name,
+          `Officer ayaa go'aankii ka soo saaray dacwadaada: ${comment || 'Case closed.'}`]
+      );
+    }
+
+    res.json({ success: true, message: 'Case closed.' });
+  } catch (err) {
+    console.error('officerCloseCase error:', err);
+    res.status(500).json({ success: false, message: 'Failed to close.' });
+  }
+};
+
+// ===========================================================
+// GET /api/commander/case-history/:reportId
+// Audit trail for a specific case
+// ===========================================================
+exports.getCaseHistory = async (req, res) => {
+  try {
+    const { reportId } = req.params;
+    const [history] = await pool.query(
+      `SELECT id, actor_user_id, actor_full_name, actor_role,
+              action_type, from_status, to_status, comment, metadata, created_at
+       FROM case_history WHERE crime_report_id = ?
+       ORDER BY created_at ASC`,
+      [reportId]
+    );
+
+    const enriched = history.map(h => ({
+      ...h,
+      metadata: typeof h.metadata === 'string' ? safeJsonParse(h.metadata) : h.metadata,
+    }));
+
+    res.json({ success: true, history: enriched });
+  } catch (err) {
+    console.error('getCaseHistory error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load history.' });
+  }
+};
+
+function safeJsonParse(s) {
+  try { return JSON.parse(s); } catch { return null; }
+}
+
+// ===========================================================
+// GET /api/commander/leaderboard (admin/super_admin)
+// ===========================================================
+exports.getLeaderboard = async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT u.id, u.full_name, u.service_id, u.rank,
+        d.name as district_name, u.is_available,
+        COUNT(ca.id) as total_assignments,
+        SUM(CASE WHEN ca.status = 'completed' THEN 1 ELSE 0 END) as completed,
+        SUM(CASE WHEN ca.status = 'timed_out' THEN 1 ELSE 0 END) as timed_out,
+        AVG(CASE WHEN ca.acknowledged_at IS NOT NULL 
+            THEN TIMESTAMPDIFF(SECOND, ca.dispatched_at, ca.acknowledged_at) 
+            ELSE NULL END) as avg_ack_seconds
+      FROM users u
+      LEFT JOIN districts d ON u.district_id = d.id
+      LEFT JOIN commander_assignments ca ON ca.commander_id = u.id
+      WHERE u.role = 'commander' AND u.is_active = TRUE
+      GROUP BY u.id
+      ORDER BY completed DESC, avg_ack_seconds ASC`
+    );
+    res.json({ success: true, leaderboard: rows });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Failed to load leaderboard.' });
+  }
+};
+
+// ===========================================================
+// OFFICER — Manage commanders in the officer's own district
+// (district-scoped: create / delete / reset-password / status)
+// ===========================================================
+
+// GET /api/commander/district-commanders
+exports.getDistrictCommanders = async (req, res) => {
+  try {
+    const districtId = req.user.district_id;
+    if (!districtId) {
+      return res.status(400).json({ success: false, message: 'Your account has no district assigned.' });
+    }
+    const [rows] = await pool.query(
+      `SELECT u.id, u.service_id, u.full_name, u.email, u.rank,
+              u.is_available, u.is_active,
+        (SELECT COUNT(*) FROM commander_assignments ca
+          WHERE ca.commander_id = u.id
+            AND ca.status IN ('dispatched','acknowledged','in_progress')) AS active_cases,
+        (SELECT cr.report_code FROM commander_assignments ca
+          JOIN crime_reports cr ON cr.id = ca.crime_report_id
+          WHERE ca.commander_id = u.id
+            AND ca.status IN ('dispatched','acknowledged','in_progress')
+          ORDER BY ca.dispatched_at DESC LIMIT 1) AS active_report_code
+       FROM users u
+       WHERE u.role = 'commander' AND u.district_id = ?
+       ORDER BY u.full_name`,
+      [districtId]
+    );
+    const commanders = rows.map(c => {
+      let status = 'available';
+      if (!c.is_active) status = 'inactive';
+      else if (!c.is_available) status = 'offline';
+      else if (c.active_cases > 0) status = 'busy';
+      return { ...c, status };
+    });
+    res.json({ success: true, commanders });
+  } catch (err) {
+    console.error('getDistrictCommanders error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load commanders.' });
+  }
+};
+
+// POST /api/commander/district-commanders
+exports.createDistrictCommander = async (req, res) => {
+  try {
+    const districtId = req.user.district_id;
+    if (!districtId) {
+      return res.status(400).json({ success: false, message: 'Your account has no district assigned.' });
+    }
+    const { service_id, full_name, email, password, rank, phone } = req.body;
+    if (!full_name || !email || !password) {
+      return res.status(400).json({ success: false, message: 'full_name, email and password are required.' });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
+    }
+
+    // Auto-generate a CMD-NNN service id when the client doesn't supply one.
+    let finalServiceId = (service_id || '').trim();
+    if (!finalServiceId) {
+      const [seq] = await pool.query(
+        "SELECT service_id FROM users WHERE service_id LIKE 'CMD-%'"
+      );
+      let max = 0;
+      for (const r of seq) {
+        const m = /^CMD-(\d+)$/.exec(r.service_id);
+        if (m) max = Math.max(max, parseInt(m[1], 10));
+      }
+      finalServiceId = `CMD-${String(max + 1).padStart(3, '0')}`;
+    }
+
+    const [existing] = await pool.query(
+      'SELECT id FROM users WHERE email = ? OR service_id = ? LIMIT 1',
+      [email, finalServiceId]
+    );
+    if (existing.length > 0) {
+      return res.status(409).json({ success: false, message: 'A user with this email or service ID already exists.' });
+    }
+    const hash = await bcrypt.hash(password, 10);
+    const [result] = await pool.query(
+      `INSERT INTO users (
+        service_id, full_name, email, password, role, rank,
+        district_id, phone, is_active, is_available,
+        created_by_user_id, must_change_password
+      ) VALUES (?, ?, ?, ?, 'commander', ?, ?, ?, TRUE, TRUE, ?, TRUE)`,
+      [finalServiceId, full_name, email, hash, rank || null, districtId, phone || null, req.user.id]
+    );
+    res.status(201).json({ success: true, message: `Commander ${full_name} created as ${finalServiceId}.`, id: result.insertId, service_id: finalServiceId });
+  } catch (err) {
+    console.error('createDistrictCommander error:', err);
+    res.status(500).json({ success: false, message: 'Failed to create commander.' });
+  }
+};
+
+// Shared helper: load a commander and confirm it belongs to the officer's district
+async function loadManageableCommander(id, districtId) {
+  const [rows] = await pool.query(
+    `SELECT id, full_name, role, district_id FROM users WHERE id = ?`,
+    [id]
+  );
+  if (rows.length === 0) return { error: 404, message: 'Commander not found.' };
+  const target = rows[0];
+  if (target.role !== 'commander' || target.district_id !== districtId) {
+    return { error: 403, message: 'You can only manage commanders in your own district.' };
+  }
+  return { target };
+}
+
+// DELETE /api/commander/district-commanders/:id
+exports.deleteDistrictCommander = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const check = await loadManageableCommander(id, req.user.district_id);
+    if (check.error) return res.status(check.error).json({ success: false, message: check.message });
+
+    // Clear ON DELETE RESTRICT dependencies in a transaction (mirrors the
+    // super-admin deleteUser cleanup).
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query('UPDATE crime_reports SET reported_by = ? WHERE reported_by = ?', [req.user.id, id]);
+      await conn.query(
+        'DELETE FROM commander_assignments WHERE commander_id = ? OR dispatched_by_officer_id = ?',
+        [id, id]
+      );
+      await conn.query('DELETE FROM users WHERE id = ?', [id]);
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback();
+      throw txErr;
+    } finally {
+      conn.release();
+    }
+    res.json({ success: true, message: `Commander ${check.target.full_name} deleted.` });
+  } catch (err) {
+    console.error('deleteDistrictCommander error:', err);
+    res.status(500).json({ success: false, message: 'Failed to delete commander.' });
+  }
+};
+
+// POST /api/commander/district-commanders/:id/reset-password
+exports.resetDistrictCommanderPassword = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { new_password } = req.body;
+    if (!new_password || new_password.length < 8) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 8 characters.' });
+    }
+    const check = await loadManageableCommander(id, req.user.district_id);
+    if (check.error) return res.status(check.error).json({ success: false, message: check.message });
+
+    const hash = await bcrypt.hash(new_password, 10);
+    await pool.query(
+      `UPDATE users SET password = ?, password_changed_at = NOW(), must_change_password = TRUE WHERE id = ?`,
+      [hash, id]
+    );
+    res.json({ success: true, message: `Password reset for ${check.target.full_name}.` });
+  } catch (err) {
+    console.error('resetDistrictCommanderPassword error:', err);
+    res.status(500).json({ success: false, message: 'Failed to reset password.' });
+  }
+};

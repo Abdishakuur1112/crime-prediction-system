@@ -3,9 +3,6 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { Box, CircularProgress } from '@mui/material';
-import PublicReportPage from './pages/public/PublicReportPage';
-import TrackStatusPage from './pages/public/TrackStatusPage';
-import IncomingPublicReportsPage from './pages/officer/IncomingPublicReportsPage';
 
 import LoginPage from './pages/auth/LoginPage';
 import DashboardLayout from './components/layout/DashboardLayout';
@@ -18,14 +15,23 @@ import SendOrderPage from './pages/admin/SendOrderPage';
 import SubmitReportPage from './pages/officer/SubmitReportPage';
 import OfficerDashboard from './pages/officer/OfficerDashboard';
 import OrdersInboxPage from './pages/officer/OrdersInboxPage';
+import IncomingPublicReportsPage from './pages/officer/IncomingPublicReportsPage';
+import ManageCommandersPage from './pages/officer/ManageCommandersPage';
 import AlertsPage from './pages/AlertsPage';
 import ChatPage from './pages/ChatPage';
 import SettingsPage from './pages/SettingsPage';
 
-// ⭐ NEW v17a pages
+// Super Admin pages
 import UserManagementPage from './pages/superadmin/UserManagementPage';
 import ActivityLogsPage from './pages/superadmin/ActivityLogsPage';
 import SystemOverviewPage from './pages/superadmin/SystemOverviewPage';
+
+// Commander pages
+import CommanderDashboard from './pages/commander/CommanderDashboard';
+
+// Public pages (no auth)
+import PublicReportPage from './pages/public/PublicReportPage';
+import TrackStatusPage from './pages/public/TrackStatusPage';
 
 const PrivateRoute = ({ children, adminOnly, superAdminOnly }) => {
   const { user, loading } = useAuth();
@@ -39,8 +45,8 @@ const PrivateRoute = ({ children, adminOnly, superAdminOnly }) => {
   }
 
   if (!user) return <Navigate to="/login" />;
-  if (superAdminOnly && user.role !== 'super_admin') return <Navigate to="/officer/dashboard" />;
-  if (adminOnly && !['admin', 'super_admin'].includes(user.role)) return <Navigate to="/officer/dashboard" />;
+  if (superAdminOnly && user.role !== 'super_admin') return <Navigate to="/" />;
+  if (adminOnly && !['admin', 'super_admin'].includes(user.role)) return <Navigate to="/" />;
   return children;
 };
 
@@ -50,6 +56,7 @@ const HomeRedirect = () => {
   if (!user) return <Navigate to="/login" />;
   if (user.role === 'super_admin') return <Navigate to="/admin/system-overview" />;
   if (user.role === 'admin') return <Navigate to="/admin/command-center" />;
+  if (user.role === 'commander') return <Navigate to="/commander/dashboard" />;
   return <Navigate to="/officer/dashboard" />;
 };
 
@@ -60,10 +67,12 @@ function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<HomeRedirect />} />
+
             {/* PUBLIC routes — no authentication */}
-<Route path="/report-crime" element={<PublicReportPage />} />
-<Route path="/track" element={<TrackStatusPage />} />
-<Route path="/track/:code" element={<TrackStatusPage />} />
+            <Route path="/report-crime" element={<PublicReportPage />} />
+            <Route path="/track" element={<TrackStatusPage />} />
+            <Route path="/track/:code" element={<TrackStatusPage />} />
+
             <Route path="/login" element={<LoginPage />} />
 
             {/* Admin + Super Admin routes */}
@@ -77,6 +86,7 @@ function App() {
               <Route path="send-order" element={<SendOrderPage />} />
               <Route path="messages" element={<ChatPage />} />
               <Route path="settings" element={<SettingsPage />} />
+              <Route path="incoming-public-reports" element={<IncomingPublicReportsPage />} />
               {/* Super Admin only */}
               <Route path="system-overview" element={<SystemOverviewPage />} />
               <Route path="user-management" element={<UserManagementPage />} />
@@ -87,13 +97,19 @@ function App() {
             <Route path="/officer" element={<PrivateRoute><DashboardLayout /></PrivateRoute>}>
               <Route path="dashboard" element={<OfficerDashboard />} />
               <Route path="submit-report" element={<SubmitReportPage />} />
-              <Route path="incoming-reports" element={<IncomingPublicReportsPage />} />
-              <Route path="incoming-public-reports" element={<IncomingPublicReportsPage />} />
               <Route path="my-reports" element={<ReportsPage />} />
               <Route path="district-map" element={<TacticalMapPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="orders" element={<OrdersInboxPage />} />
+              <Route path="incoming-reports" element={<IncomingPublicReportsPage />} />
+              <Route path="manage-commanders" element={<ManageCommandersPage />} />
               <Route path="messages" element={<ChatPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+            </Route>
+
+            {/* Commander routes — separate parallel route block */}
+            <Route path="/commander" element={<PrivateRoute><DashboardLayout /></PrivateRoute>}>
+              <Route path="dashboard" element={<CommanderDashboard />} />
               <Route path="settings" element={<SettingsPage />} />
             </Route>
 

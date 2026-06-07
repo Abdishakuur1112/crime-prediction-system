@@ -25,7 +25,12 @@ const LoginPage = () => {
 
   React.useEffect(() => {
     if (user) {
-      navigate(user.role === 'admin' ? '/admin/command-center' : '/officer/dashboard');
+      const dest =
+        user.role === 'super_admin' ? '/admin/system-overview' :
+        user.role === 'admin' ? '/admin/command-center' :
+        user.role === 'commander' ? '/commander/dashboard' :
+        '/officer/dashboard';
+      navigate(dest);
     }
   }, [user, navigate]);
 

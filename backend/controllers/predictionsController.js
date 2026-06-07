@@ -348,7 +348,7 @@ const officerDashboard = async (req, res) => {
       FROM predictions p
       LEFT JOIN crime_types ct ON p.predicted_crime_type_id = ct.id
       WHERE p.district_id = ? AND p.valid_until > NOW()
-      ORDER BY p.created_at DESC LIMIT 1
+      ORDER BY p.generated_at DESC LIMIT 1
     `, [districtId]);
     return rows[0] || null;
   });

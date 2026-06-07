@@ -24,6 +24,7 @@ const superAdminRoutes = require('./routes/superAdminRoutes');
 const activityLogRoutes = require('./routes/activityLogRoutes');
 const civilianPublicRoutes = require('./routes/civilianPublicRoutes');
 const civilianRoutes = require('./routes/civilianRoutes');
+const commanderRoutes = require('./routes/commanderRoutes');
 
 // ========== App setup ==========
 const app = express();
@@ -64,6 +65,7 @@ app.use('/api/orders', ordersRoutes);
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/civilian-reports', civilianRoutes);
+app.use('/api/commander', commanderRoutes);
 
 // analyticsRoutes is mounted at /api because the router internally
 // defines /analytics/* AND /predictions/* paths.

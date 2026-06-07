@@ -2,13 +2,14 @@ import React, { useState, useEffect } from 'react';
 import {
   Box, Card, Typography, Chip, Button, IconButton, Dialog, DialogTitle,
   DialogContent, DialogActions, TextField, Alert, CircularProgress, Tooltip,
-  ToggleButtonGroup, ToggleButton, Divider, Avatar,
+  Tabs, Tab, Divider, Badge, Stack,
 } from '@mui/material';
 import {
-  Inbox, CheckCircle, Cancel, Visibility, Refresh, Search,
-  Warning, LocationOn, AccessTime, PhotoCamera, Shield,
+  Inbox, Cancel, Visibility, Refresh, LocationOn, AccessTime, PhotoCamera,
+  Shield, Star, Search, CheckCircle, ReportProblem, Replay, Lock, History,
 } from '@mui/icons-material';
 import api from '../../services/api';
+import DispatchToCommanderDialog from '../../components/dialogs/DispatchToCommanderDialog';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 const UPLOAD_BASE = API_URL.replace('/api', '');
@@ -18,197 +19,338 @@ const SEVERITY_COLORS = {
   HIGH: { bg: '#FED7AA', color: '#9A3412' },
   MEDIUM: { bg: '#FEF3C7', color: '#92400E' },
   LOW: { bg: '#D1FAE5', color: '#065F46' },
+  P1: { bg: '#FEE2E2', color: '#991B1B' },
+  P2: { bg: '#FED7AA', color: '#9A3412' },
+  P3: { bg: '#FEF3C7', color: '#92400E' },
+  P4: { bg: '#D1FAE5', color: '#065F46' },
 };
 
-const STATUS_COLORS = {
-  pending: { bg: '#FED7AA', color: '#9A3412', label: 'Sugaya' },
-  assigned: { bg: '#DBEAFE', color: '#1E3A8A', label: 'La Qaaday' },
-  investigating: { bg: '#EDE9FE', color: '#5B21B6', label: 'Baadhitaan' },
-  resolved: { bg: '#D1FAE5', color: '#065F46', label: 'La Xaliyay' },
-  disputed: { bg: '#FEE2E2', color: '#991B1B', label: 'Khilaaf' },
-  rejected: { bg: '#F3F4F6', color: '#374151', label: 'La Diiday' },
+const ACTION_LABELS = {
+  dispatched: { label: 'Dispatched to Commander', color: '#1E3A8A' },
+  reassigned_to_commander: { label: 'Reassigned to Commander', color: '#9A3412' },
+  investigation_started: { label: 'Investigation Started', color: '#5B21B6' },
+  case_resolved: { label: 'Case Resolved by Commander', color: '#16A34A' },
+  civilian_satisfied: { label: 'Civilian Satisfied (Closed)', color: '#16A34A' },
+  civilian_disputed: { label: 'Civilian Disputed', color: '#991B1B' },
+  officer_closed: { label: 'Officer Closed Case', color: '#374151' },
 };
 
 const IncomingPublicReportsPage = () => {
-  const [reports, setReports] = useState([]);
+  const [tab, setTab] = useState(0); // 0=Pending, 1=Investigating, 2=Resolved, 3=Disputed
+  const [pendingReports, setPendingReports] = useState([]); // civilian_reports pending
+  const [rejectedReports, setRejectedReports] = useState([]); // civilian_reports rejected
+  const [officerCases, setOfficerCases] = useState([]); // crime_reports by status
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('pending');
-  const [selected, setSelected] = useState(null);
   const [feedback, setFeedback] = useState(null);
+  const [selected, setSelected] = useState(null);
 
   const [rejectDialog, setRejectDialog] = useState({ open: false, report: null, reason: '' });
-  const [resolveDialog, setResolveDialog] = useState({ open: false, report: null, notes: '' });
+  const [dispatchDialog, setDispatchDialog] = useState({ open: false, report: null, isReassignment: false, previousAssignmentId: null });
+  const [closeDialog, setCloseDialog] = useState({ open: false, caseItem: null, comment: '' });
+  const [historyDialog, setHistoryDialog] = useState({ open: false, caseItem: null, history: [] });
 
-  const fetchReports = async () => {
+  const fetchData = async () => {
     setLoading(true);
     try {
-      const params = filter !== 'all' ? { status: filter } : {};
-      const res = await api.get('/civilian-reports', { params });
-      setReports(res.data.reports || []);
+      if (tab === 0) {
+        const res = await api.get('/civilian-reports', { params: { status: 'pending' } });
+        setPendingReports(res.data.reports || []);
+      } else if (tab === 4) {
+        const res = await api.get('/civilian-reports', { params: { status: 'rejected' } });
+        setRejectedReports(res.data.reports || []);
+      } else {
+        const statusMap = { 1: 'investigating', 2: 'resolved', 3: 'disputed' };
+        const res = await api.get('/commander/officer-cases', { params: { status: statusMap[tab] } });
+        setOfficerCases(res.data.cases || []);
+      }
     } catch (err) {
-      setFeedback({ severity: 'error', text: 'Failed to load reports.' });
+      setFeedback({ severity: 'error', text: 'Failed to load.' });
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchReports();
-  }, [filter]); // eslint-disable-line
+    fetchData();
+    // eslint-disable-next-line
+  }, [tab]);
 
-  const handleAccept = async (report) => {
-    if (!window.confirm(`Accept and assign yourself to ${report.submission_code}?`)) return;
-    try {
-      await api.post(`/civilian-reports/${report.id}/accept`);
-      setFeedback({ severity: 'success', text: 'Report accepted.' });
-      setSelected(null);
-      fetchReports();
-    } catch (err) {
-      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed.' });
-    }
+  // === Pending tab actions ===
+  const handleAccept = (report) => {
+    // Defer the accept: open the dispatch dialog with the pending civilian
+    // report. The official crime_report is only created when the officer
+    // confirms the dispatch, so backing out leaves the case in Pending.
+    setSelected(null);
+    setDispatchDialog({
+      open: true,
+      report: {
+        civilianReportId: report.id,
+        report_code: report.submission_code,
+        severity: 'P3',
+        district_id: report.district_id,
+        crime_type: report.crime_type,
+      },
+      isReassignment: false,
+      previousAssignmentId: null,
+    });
   };
 
   const handleReject = async () => {
     try {
-      await api.post(`/civilian-reports/${rejectDialog.report.id}/reject`, {
-        reason: rejectDialog.reason,
-      });
+      await api.post(`/civilian-reports/${rejectDialog.report.id}/reject`, { reason: rejectDialog.reason });
       setFeedback({ severity: 'success', text: 'Report rejected.' });
       setRejectDialog({ open: false, report: null, reason: '' });
       setSelected(null);
-      fetchReports();
+      fetchData();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: 'Failed.' });
+    }
+  };
+
+  // === Disputed tab actions ===
+  const handleReassign = (caseItem) => {
+    setDispatchDialog({
+      open: true,
+      report: {
+        id: caseItem.id,
+        report_code: caseItem.report_code,
+        severity: caseItem.severity,
+        district_id: caseItem.district_id,
+        crime_type: caseItem.crime_type_text,
+      },
+      isReassignment: true,
+      previousAssignmentId: caseItem.assignment_id,
+    });
+  };
+
+  const handleCloseCase = async () => {
+    if (!closeDialog.comment || closeDialog.comment.trim().length < 5) {
+      setFeedback({ severity: 'warning', text: 'Please provide a comment (min 5 chars).' });
+      return;
+    }
+    try {
+      await api.post(`/commander/cases/${closeDialog.caseItem.id}/officer-close`, {
+        comment: closeDialog.comment,
+      });
+      setFeedback({ severity: 'success', text: 'Case closed.' });
+      setCloseDialog({ open: false, caseItem: null, comment: '' });
+      fetchData();
     } catch (err) {
       setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed.' });
     }
   };
 
-  const handleResolve = async () => {
+  const handleViewHistory = async (caseItem) => {
     try {
-      await api.post(`/civilian-reports/${resolveDialog.report.id}/resolve`, {
-        notes: resolveDialog.notes,
-      });
-      setFeedback({ severity: 'success', text: 'Report resolved. Civilian notified.' });
-      setResolveDialog({ open: false, report: null, notes: '' });
-      setSelected(null);
-      fetchReports();
+      const res = await api.get(`/commander/case-history/${caseItem.id}`);
+      setHistoryDialog({ open: true, caseItem, history: res.data.history || [] });
     } catch (err) {
-      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed.' });
+      setFeedback({ severity: 'error', text: 'Failed to load history.' });
     }
   };
+
+  // === Render helpers ===
+  const renderPendingCard = (r) => {
+    const sev = SEVERITY_COLORS[r.severity] || SEVERITY_COLORS.MEDIUM;
+    return (
+      <Card key={r.id} sx={{ p: 2, borderLeft: `4px solid ${sev.color}`, '&:hover': { boxShadow: 3 } }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+            <Chip label={r.severity} size="small" sx={{ bgcolor: sev.bg, color: sev.color, fontWeight: 600, fontSize: 10, height: 20 }} />
+            <Typography sx={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: 'text.secondary' }}>
+              {r.submission_code}
+            </Typography>
+          </Box>
+          <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+            <AccessTime sx={{ fontSize: 12, verticalAlign: 'middle' }} /> {new Date(r.created_at).toLocaleString('en-GB')}
+          </Typography>
+        </Box>
+        <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 0.5 }}>{r.crime_type}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 1 }}>{r.description}</Typography>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1 }}>
+          <Box sx={{ display: 'flex', gap: 2, fontSize: 11, color: 'text.secondary' }}>
+            <span><LocationOn sx={{ fontSize: 12, verticalAlign: 'middle' }} /> {r.district_name}</span>
+            <span><Shield sx={{ fontSize: 12, verticalAlign: 'middle' }} /> Anonymous</span>
+            {r.photo_path && <span><PhotoCamera sx={{ fontSize: 12, verticalAlign: 'middle' }} /> Photo</span>}
+          </Box>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Tooltip title="View details">
+              <IconButton size="small" onClick={() => setSelected(r)}><Visibility sx={{ fontSize: 18 }} /></IconButton>
+            </Tooltip>
+            <Button size="small" variant="contained" startIcon={<Star />}
+              onClick={() => handleAccept(r)}
+              sx={{ bgcolor: '#1B3A6B', '&:hover': { bgcolor: '#0F2547' } }}>
+              Accept &amp; Dispatch
+            </Button>
+            <Button size="small" variant="outlined" color="error" startIcon={<Cancel />}
+              onClick={() => setRejectDialog({ open: true, report: r, reason: '' })}>
+              Reject
+            </Button>
+          </Box>
+        </Box>
+      </Card>
+    );
+  };
+
+  const renderCaseCard = (c, tabType) => {
+    const sev = SEVERITY_COLORS[c.severity] || SEVERITY_COLORS.P3;
+    return (
+      <Card key={c.id} sx={{ p: 2, borderLeft: `4px solid ${sev.color}` }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Chip label={c.severity} size="small" sx={{ bgcolor: sev.bg, color: sev.color, fontWeight: 700, fontSize: 10, height: 20 }} />
+            <Typography sx={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: 'text.secondary' }}>
+              {c.report_code}
+            </Typography>
+            {c.submission_code && (
+              <Chip label={c.submission_code} size="small" sx={{ fontSize: 9, height: 18, fontFamily: 'monospace' }} />
+            )}
+          </Box>
+          <IconButton size="small" onClick={() => handleViewHistory(c)} title="View History">
+            <History sx={{ fontSize: 18 }} />
+          </IconButton>
+        </Box>
+
+        <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 0.5 }}>{c.crime_type_text}</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 1 }}>{c.description}</Typography>
+
+        <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', fontSize: 11, color: 'text.secondary', mb: 1 }}>
+          <span><LocationOn sx={{ fontSize: 12, verticalAlign: 'middle' }} /> {c.district_name}</span>
+          {c.commander_name && <span>👮 {c.commander_rank} {c.commander_name}</span>}
+          {c.dispatched_at && <span>Dispatched: {new Date(c.dispatched_at).toLocaleString('en-GB')}</span>}
+        </Box>
+
+        {tabType === 'resolved' && c.completion_notes && (
+          <Box sx={{ bgcolor: '#D1FAE5', p: 1, borderRadius: 0.5, mb: 1, borderLeft: '3px solid #16A34A' }}>
+            <Typography sx={{ fontSize: 10, color: '#065F46', fontWeight: 600 }}>RESOLUTION NOTES:</Typography>
+            <Typography sx={{ fontSize: 12, color: '#065F46' }}>{c.completion_notes}</Typography>
+          </Box>
+        )}
+
+        {tabType === 'disputed' && (
+          <>
+            {c.completion_notes && (
+              <Box sx={{ bgcolor: '#FEF3C7', p: 1, borderRadius: 0.5, mb: 1, borderLeft: '3px solid #C9A961' }}>
+                <Typography sx={{ fontSize: 10, color: '#92400E', fontWeight: 600 }}>COMMANDER'S RESOLUTION:</Typography>
+                <Typography sx={{ fontSize: 12, color: '#92400E' }}>{c.completion_notes}</Typography>
+              </Box>
+            )}
+            {c.feedback_text && (
+              <Box sx={{ bgcolor: '#FEE2E2', p: 1, borderRadius: 0.5, mb: 1, borderLeft: '3px solid #DC2626' }}>
+                <Typography sx={{ fontSize: 10, color: '#991B1B', fontWeight: 600 }}>👎 CIVILIAN DISPUTE:</Typography>
+                <Typography sx={{ fontSize: 12, color: '#991B1B' }}>{c.feedback_text}</Typography>
+              </Box>
+            )}
+          </>
+        )}
+
+        {/* Actions per tab */}
+        {tabType === 'disputed' && (
+          <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 1 }}>
+            <Button size="small" variant="outlined" startIcon={<Replay />}
+              onClick={() => handleReassign(c)}
+              sx={{ borderColor: '#9A3412', color: '#9A3412' }}>
+              Reassign to Commander
+            </Button>
+            <Button size="small" variant="contained" startIcon={<Lock />}
+              onClick={() => setCloseDialog({ open: true, caseItem: c, comment: '' })}
+              sx={{ bgcolor: '#374151' }}>
+              Close Case
+            </Button>
+          </Stack>
+        )}
+      </Card>
+    );
+  };
+
+  const renderRejectedCard = (r) => (
+    <Card key={r.id} sx={{ p: 2, borderLeft: '4px solid #991B1B', opacity: 0.85 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <Chip label="REJECTED" size="small" sx={{ bgcolor: '#FEE2E2', color: '#991B1B', fontWeight: 600, fontSize: 10, height: 20 }} />
+          <Typography sx={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: 'text.secondary' }}>
+            {r.submission_code}
+          </Typography>
+        </Box>
+        <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+          <AccessTime sx={{ fontSize: 12, verticalAlign: 'middle' }} /> {new Date(r.created_at).toLocaleString('en-GB')}
+        </Typography>
+      </Box>
+      <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 0.5 }}>{r.crime_type}</Typography>
+      <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 1 }}>{r.description}</Typography>
+      <Box sx={{ p: 1, bgcolor: 'action.hover', borderRadius: 1 }}>
+        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+          <strong>Reason:</strong> {r.rejected_reason || 'No reason given'}
+        </Typography>
+      </Box>
+    </Card>
+  );
+
+  const tabConfig = [
+    { label: 'Pending', icon: <Inbox sx={{ fontSize: 16 }} />, count: pendingReports.length },
+    { label: 'Investigating', icon: <Search sx={{ fontSize: 16 }} />, count: tab === 1 ? officerCases.length : null },
+    { label: 'Resolved', icon: <CheckCircle sx={{ fontSize: 16 }} />, count: tab === 2 ? officerCases.length : null },
+    { label: 'Disputed', icon: <ReportProblem sx={{ fontSize: 16 }} />, count: tab === 3 ? officerCases.length : null },
+    { label: 'Rejected', icon: <Cancel sx={{ fontSize: 16 }} />, count: tab === 4 ? rejectedReports.length : null },
+  ];
+
+  const dataToShow = tab === 0 ? pendingReports : tab === 4 ? rejectedReports : officerCases;
+  const tabType = ['pending', 'investigating', 'resolved', 'disputed', 'rejected'][tab];
 
   return (
     <Box>
-      {/* Header */}
       <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 500, display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Inbox sx={{ color: '#1B3A6B' }} />
-            Incoming Public Reports
+            <Inbox sx={{ color: '#1B3A6B' }} /> Case Management
           </Typography>
           <Typography variant="caption" color="text.secondary" sx={{ letterSpacing: 1, textTransform: 'uppercase' }}>
-            Reports from civilians · {reports.length} {filter}
+            Dispatch · Monitor · Reassign · Close
           </Typography>
         </Box>
-        <IconButton onClick={fetchReports}><Refresh /></IconButton>
+        <IconButton onClick={fetchData}><Refresh /></IconButton>
       </Box>
 
-      {feedback && (
-        <Alert severity={feedback.severity} sx={{ mb: 2 }} onClose={() => setFeedback(null)}>
-          {feedback.text}
-        </Alert>
-      )}
+      {feedback && <Alert severity={feedback.severity} sx={{ mb: 2 }} onClose={() => setFeedback(null)}>{feedback.text}</Alert>}
 
-      <Card sx={{ p: 2, mb: 2 }}>
-        <ToggleButtonGroup exclusive size="small" value={filter} onChange={(e, v) => v && setFilter(v)}>
-          <ToggleButton value="pending">Pending</ToggleButton>
-          <ToggleButton value="assigned">Assigned</ToggleButton>
-          <ToggleButton value="investigating">Investigating</ToggleButton>
-          <ToggleButton value="resolved">Resolved</ToggleButton>
-          <ToggleButton value="disputed">Disputed</ToggleButton>
-          <ToggleButton value="all">All</ToggleButton>
-        </ToggleButtonGroup>
+      <Card sx={{ mb: 2 }}>
+        <Tabs value={tab} onChange={(e, v) => setTab(v)} variant="fullWidth"
+          sx={{ '& .MuiTab-root': { textTransform: 'none', fontSize: 13 } }}>
+          {tabConfig.map((t, i) => (
+            <Tab key={i}
+              icon={t.count !== null && t.count > 0 ? (
+                <Badge badgeContent={t.count} color="primary">{t.icon}</Badge>
+              ) : t.icon}
+              iconPosition="start"
+              label={t.label}
+            />
+          ))}
+        </Tabs>
       </Card>
 
       {loading ? (
         <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress /></Box>
-      ) : reports.length === 0 ? (
+      ) : dataToShow.length === 0 ? (
         <Card sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
           <Inbox sx={{ fontSize: 48, opacity: 0.3, mb: 1 }} />
-          <Typography>No {filter} reports.</Typography>
+          <Typography>No cases in this category.</Typography>
         </Card>
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          {reports.map(r => {
-            const sev = SEVERITY_COLORS[r.severity] || SEVERITY_COLORS.MEDIUM;
-            const status = STATUS_COLORS[r.status] || STATUS_COLORS.pending;
-            return (
-              <Card key={r.id} sx={{ p: 2, borderLeft: `4px solid ${sev.color}`, '&:hover': { boxShadow: 3 } }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
-                  <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                    <Chip label={r.severity} size="small" sx={{ bgcolor: sev.bg, color: sev.color, fontWeight: 600, fontSize: 10, height: 20 }} />
-                    <Chip label={status.label} size="small" sx={{ bgcolor: status.bg, color: status.color, fontSize: 10, height: 20 }} />
-                    <Typography sx={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: 'text.secondary' }}>
-                      {r.submission_code}
-                    </Typography>
-                  </Box>
-                  <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
-                    <AccessTime sx={{ fontSize: 12, verticalAlign: 'middle' }} /> {new Date(r.created_at).toLocaleString('en-GB')}
-                  </Typography>
-                </Box>
-
-                <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 0.5 }}>
-                  {r.crime_type}
-                </Typography>
-
-                <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 1, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                  {r.description}
-                </Typography>
-
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1 }}>
-                  <Box sx={{ display: 'flex', gap: 2, fontSize: 11, color: 'text.secondary' }}>
-                    <span><LocationOn sx={{ fontSize: 12, verticalAlign: 'middle' }} /> {r.district_name}{r.sector ? ` · ${r.sector}` : ''}</span>
-                    <span><Shield sx={{ fontSize: 12, verticalAlign: 'middle' }} /> Anonymous citizen</span>
-                    {r.photo_path && <span><PhotoCamera sx={{ fontSize: 12, verticalAlign: 'middle' }} /> Photo</span>}
-                  </Box>
-                  <Box sx={{ display: 'flex', gap: 1 }}>
-                    <Tooltip title="View details">
-                      <IconButton size="small" onClick={() => setSelected(r)}>
-                        <Visibility sx={{ fontSize: 18 }} />
-                      </IconButton>
-                    </Tooltip>
-                    {r.status === 'pending' && (
-                      <>
-                        <Button size="small" variant="contained" startIcon={<CheckCircle />}
-                          onClick={() => handleAccept(r)} sx={{ bgcolor: '#16A34A', '&:hover': { bgcolor: '#15803D' } }}>
-                          Accept
-                        </Button>
-                        <Button size="small" variant="outlined" color="error" startIcon={<Cancel />}
-                          onClick={() => setRejectDialog({ open: true, report: r, reason: '' })}>
-                          Reject
-                        </Button>
-                      </>
-                    )}
-                    {(r.status === 'assigned' || r.status === 'investigating' || r.status === 'disputed') && (
-                      <Button size="small" variant="contained" startIcon={<CheckCircle />}
-                        onClick={() => setResolveDialog({ open: true, report: r, notes: '' })}
-                        sx={{ bgcolor: '#1B3A6B' }}>
-                        Mark Resolved
-                      </Button>
-                    )}
-                  </Box>
-                </Box>
-              </Card>
-            );
-          })}
+          {tab === 0
+            ? pendingReports.map(renderPendingCard)
+            : tab === 4
+            ? rejectedReports.map(renderRejectedCard)
+            : officerCases.map(c => renderCaseCard(c, tabType))}
         </Box>
       )}
 
-      {/* Detail Dialog */}
+      {/* === Pending Detail Dialog === */}
       <Dialog open={!!selected} onClose={() => setSelected(null)} maxWidth="md" fullWidth>
         {selected && (
           <>
             <DialogTitle>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>{selected.crime_type}</span>
                 <Chip label={selected.submission_code} size="small" sx={{ fontFamily: 'monospace' }} />
               </Box>
@@ -220,75 +362,43 @@ const IncomingPublicReportsPage = () => {
                   <Chip label={selected.severity} size="small" sx={{ mt: 0.5 }} />
                 </Box>
                 <Box>
-                  <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary' }}>STATUS</Typography>
-                  <Chip label={STATUS_COLORS[selected.status]?.label} size="small" sx={{ mt: 0.5 }} />
-                </Box>
-                <Box>
                   <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary' }}>DISTRICT</Typography>
                   <Typography sx={{ fontSize: 13 }}>{selected.district_name}</Typography>
                 </Box>
-                <Box>
-                  <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary' }}>SECTOR</Typography>
-                  <Typography sx={{ fontSize: 13 }}>{selected.sector || '—'}</Typography>
-                </Box>
-                <Box>
-                  <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary' }}>REPORTER</Typography>
-                  <Typography sx={{ fontSize: 13 }}>{selected.full_name}</Typography>
-                </Box>
-                <Box>
-                  <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary' }}>SUBMITTED</Typography>
-                  <Typography sx={{ fontSize: 13 }}>{new Date(selected.created_at).toLocaleString('en-GB')}</Typography>
-                </Box>
               </Box>
-
               <Divider sx={{ my: 2 }} />
-
               <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary', mb: 0.5 }}>DESCRIPTION</Typography>
               <Typography sx={{ fontSize: 13, mb: 2, whiteSpace: 'pre-wrap' }}>{selected.description}</Typography>
-
               {selected.photo_path && (
                 <>
-                  <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary', mb: 0.5 }}>PHOTO EVIDENCE</Typography>
+                  <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary', mb: 0.5 }}>PHOTO</Typography>
                   <Box sx={{ mb: 2 }}>
                     <img src={`${UPLOAD_BASE}${selected.photo_path}`} alt="evidence"
                       style={{ maxWidth: '100%', maxHeight: 400, borderRadius: 4 }} />
                   </Box>
                 </>
               )}
-
-              <Typography sx={{ fontSize: 10, letterSpacing: 1, color: 'text.secondary', mb: 0.5 }}>LOCATION</Typography>
-              <Typography sx={{ fontSize: 12, fontFamily: 'monospace' }}>
-                {parseFloat(selected.latitude).toFixed(6)}, {parseFloat(selected.longitude).toFixed(6)}
-              </Typography>
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setSelected(null)}>Close</Button>
-              {selected.status === 'pending' && (
-                <>
-                  <Button color="error" onClick={() => setRejectDialog({ open: true, report: selected, reason: '' })}>
-                    Reject
-                  </Button>
-                  <Button variant="contained" onClick={() => handleAccept(selected)} sx={{ bgcolor: '#16A34A' }}>
-                    Accept
-                  </Button>
-                </>
-              )}
+              <Button color="error" onClick={() => setRejectDialog({ open: true, report: selected, reason: '' })}>Reject</Button>
+              <Button variant="contained" startIcon={<Star />} onClick={() => handleAccept(selected)}
+                sx={{ bgcolor: '#1B3A6B' }}>
+                Accept &amp; Dispatch
+              </Button>
             </DialogActions>
           </>
         )}
       </Dialog>
 
-      {/* Reject Dialog */}
+      {/* === Reject Dialog === */}
       <Dialog open={rejectDialog.open} onClose={() => setRejectDialog({ open: false, report: null, reason: '' })} maxWidth="xs" fullWidth>
         <DialogTitle>Reject Report</DialogTitle>
         <DialogContent>
-          <Typography sx={{ mb: 2, fontSize: 13 }}>
-            Why are you rejecting <strong>{rejectDialog.report?.submission_code}</strong>?
-          </Typography>
           <TextField fullWidth multiline rows={3} size="small" autoFocus
             value={rejectDialog.reason}
             onChange={(e) => setRejectDialog({ ...rejectDialog, reason: e.target.value })}
-            placeholder="Reason (spam, false report, duplicate, etc)..." />
+            placeholder="Reason..." />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRejectDialog({ open: false, report: null, reason: '' })}>Cancel</Button>
@@ -296,23 +406,95 @@ const IncomingPublicReportsPage = () => {
         </DialogActions>
       </Dialog>
 
-      {/* Resolve Dialog */}
-      <Dialog open={resolveDialog.open} onClose={() => setResolveDialog({ open: false, report: null, notes: '' })} maxWidth="xs" fullWidth>
-        <DialogTitle>Mark as Resolved</DialogTitle>
+      {/* === Close Case Dialog === */}
+      <Dialog open={closeDialog.open} onClose={() => setCloseDialog({ open: false, caseItem: null, comment: '' })} maxWidth="sm" fullWidth>
+        <DialogTitle>Close Case (Final Decision)</DialogTitle>
         <DialogContent>
-          <Typography sx={{ mb: 2, fontSize: 13 }}>
-            Marking <strong>{resolveDialog.report?.submission_code}</strong> as resolved. Civilian will be notified.
-          </Typography>
-          <TextField fullWidth multiline rows={3} size="small" autoFocus
-            value={resolveDialog.notes}
-            onChange={(e) => setResolveDialog({ ...resolveDialog, notes: e.target.value })}
-            placeholder="Notes (action taken, outcome)..." />
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            This will permanently close <strong>{closeDialog.caseItem?.report_code}</strong>.
+            The case will not be reopened. Civilian will be notified of your decision.
+          </Alert>
+          <TextField label="Officer's Decision Comment *" fullWidth multiline rows={4} autoFocus
+            value={closeDialog.comment}
+            onChange={(e) => setCloseDialog({ ...closeDialog, comment: e.target.value })}
+            placeholder="Explain why the case is being closed..." />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setResolveDialog({ open: false, report: null, notes: '' })}>Cancel</Button>
-          <Button variant="contained" onClick={handleResolve}>Mark Resolved</Button>
+          <Button onClick={() => setCloseDialog({ open: false, caseItem: null, comment: '' })}>Cancel</Button>
+          <Button variant="contained" onClick={handleCloseCase} sx={{ bgcolor: '#374151' }}>Close Case</Button>
         </DialogActions>
       </Dialog>
+
+      {/* === Case History (Audit Trail) === */}
+      <Dialog open={historyDialog.open} onClose={() => setHistoryDialog({ open: false, caseItem: null, history: [] })} maxWidth="md" fullWidth>
+        <DialogTitle>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <History sx={{ color: '#1B3A6B' }} />
+            Case Audit Trail
+            {historyDialog.caseItem && (
+              <Chip label={historyDialog.caseItem.report_code} size="small" sx={{ fontFamily: 'monospace', ml: 1 }} />
+            )}
+          </Box>
+        </DialogTitle>
+        <DialogContent dividers>
+          {historyDialog.history.length === 0 ? (
+            <Typography color="text.secondary" sx={{ textAlign: 'center', py: 3 }}>
+              No audit entries yet.
+            </Typography>
+          ) : (
+            <Stack spacing={2}>
+              {historyDialog.history.map((h, idx) => {
+                const action = ACTION_LABELS[h.action_type] || { label: h.action_type, color: '#374151' };
+                return (
+                  <Box key={h.id} sx={{ display: 'flex', gap: 2 }}>
+                    <Box sx={{ minWidth: 12, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                      <Box sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: action.color, mt: 0.5 }} />
+                      {idx < historyDialog.history.length - 1 && (
+                        <Box sx={{ width: 2, flex: 1, bgcolor: 'divider', mt: 0.5 }} />
+                      )}
+                    </Box>
+                    <Box sx={{ flex: 1, pb: 1 }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: 600, color: action.color }}>
+                        {action.label}
+                      </Typography>
+                      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+                        {h.actor_full_name || 'System'} ({h.actor_role || 'system'}) ·{' '}
+                        {new Date(h.created_at).toLocaleString('en-GB')}
+                      </Typography>
+                      {h.comment && (
+                        <Typography sx={{ fontSize: 12, mt: 0.5, fontStyle: 'italic', bgcolor: 'action.hover', p: 1, borderRadius: 0.5 }}>
+                          "{h.comment}"
+                        </Typography>
+                      )}
+                      {h.from_status && h.to_status && (
+                        <Typography sx={{ fontSize: 10, color: 'text.disabled', mt: 0.5 }}>
+                          {h.from_status} → {h.to_status}
+                        </Typography>
+                      )}
+                    </Box>
+                  </Box>
+                );
+              })}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setHistoryDialog({ open: false, caseItem: null, history: [] })}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* === Dispatch / Reassign Dialog === */}
+      <DispatchToCommanderDialog
+        open={dispatchDialog.open}
+        onClose={() => setDispatchDialog({ open: false, report: null, isReassignment: false, previousAssignmentId: null })}
+        report={dispatchDialog.report}
+        isReassignment={dispatchDialog.isReassignment}
+        previousAssignmentId={dispatchDialog.previousAssignmentId}
+        onSuccess={(data) => {
+          setFeedback({ severity: 'success', text: data.message });
+          fetchData();
+        }}
+      />
     </Box>
   );
 };

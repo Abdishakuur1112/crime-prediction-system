@@ -189,7 +189,7 @@ exports.submitFeedback = async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT id, status FROM civilian_reports WHERE submission_code = ?`,
+      `SELECT id, status, crime_report_id FROM civilian_reports WHERE submission_code = ?`,
       [code]
     );
 
@@ -226,6 +226,36 @@ exports.submitFeedback = async (req, res) => {
           : `👎 Issue still exists${text ? `: ${text}` : ''}`,
       ]
     );
+
+    // On dispute: propagate to the linked crime_report so it surfaces in the
+    // officer "Disputed" tab, and record an audit-trail entry (actor = civilian).
+    if (!satisfied && report.crime_report_id) {
+      try {
+        await pool.query(
+          `UPDATE crime_reports SET status = 'disputed' WHERE id = ?`,
+          [report.crime_report_id]
+        );
+      } catch (e) {
+        console.warn('[dispute] crime_reports status update failed:', e.message);
+      }
+
+      try {
+        await pool.query(
+          `INSERT INTO case_history (
+            crime_report_id, actor_user_id, actor_full_name, actor_role,
+            action_type, from_status, to_status, comment, metadata
+          ) VALUES (?, NULL, ?, 'civilian', 'civilian_disputed', 'resolved', 'disputed', ?, ?)`,
+          [
+            report.crime_report_id,
+            'Civilian',
+            text || 'No reason given',
+            JSON.stringify({ submission_code: code }),
+          ]
+        );
+      } catch (e) {
+        console.warn('[dispute] case_history log failed:', e.message);
+      }
+    }
 
     // Alert admins if disputed
     const io = req.app.get('io');
@@ -419,6 +449,7 @@ exports.acceptCivilianReport = async (req, res) => {
       success: true,
       message: 'Report accepted and filed as official report.',
       report_code: reportCode,
+      crime_report_id: insertResult.insertId,
     });
   } catch (err) {
     console.error('acceptCivilianReport error:', err);

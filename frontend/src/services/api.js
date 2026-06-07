@@ -119,4 +119,23 @@ export const civilianReportsAPI = {
   getPII: (id) => api.get(`/civilian-reports/${id}/pii`),
 };
 
+// ===== COMMANDER =====
+export const commanderAPI = {
+  // Officer-side
+  listAvailable: (districtId) => api.get(`/commander/available-commanders/${districtId}`),
+  dispatch: (data) => api.post('/commander/dispatch', data),
+  getPendingConfirmations: () => api.get('/commander/officer-pending-confirmations'),
+  officerConfirm: (assignmentId, notes) => api.post(`/commander/officer-confirm/${assignmentId}`, { notes }),
+  
+  // Commander-side
+  myAssignments: () => api.get('/commander/my-assignments'),
+  acknowledge: (id) => api.post(`/commander/assignments/${id}/acknowledge`),
+  complete: (id, completion_notes) => api.post(`/commander/assignments/${id}/complete`, { completion_notes }),
+  toggleAvailability: (is_available) => api.post('/commander/toggle-availability', { is_available }),
+  performance: () => api.get('/commander/performance'),
+  
+  // Admin
+  leaderboard: () => api.get('/commander/leaderboard'),
+};
+
 export default api;
