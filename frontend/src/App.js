@@ -11,13 +11,16 @@ import ReportsPage from './pages/admin/ReportsPage';
 import TacticalMapPage from './pages/admin/TacticalMapPage';
 import AIPredictionsPage from './pages/admin/AIPredictionsPage';
 import PersonnelPage from './pages/admin/PersonnelPage';
+import CivilianRegistryPage from './pages/admin/CivilianRegistryPage';
 import SendOrderPage from './pages/admin/SendOrderPage';
 import SubmitReportPage from './pages/officer/SubmitReportPage';
 import OfficerDashboard from './pages/officer/OfficerDashboard';
 import OrdersInboxPage from './pages/officer/OrdersInboxPage';
 import IncomingPublicReportsPage from './pages/officer/IncomingPublicReportsPage';
 import ManageCommandersPage from './pages/officer/ManageCommandersPage';
+import CommanderPerformancePage from './pages/officer/CommanderPerformancePage';
 import AlertsPage from './pages/AlertsPage';
+import OfficerAlertsPage from './pages/officer/OfficerAlertsPage';
 import ChatPage from './pages/ChatPage';
 import SettingsPage from './pages/SettingsPage';
 
@@ -82,6 +85,8 @@ function App() {
               <Route path="tactical-map" element={<TacticalMapPage />} />
               <Route path="ai-predictions" element={<AIPredictionsPage />} />
               <Route path="personnel" element={<PersonnelPage />} />
+              <Route path="civilians" element={<CivilianRegistryPage />} />
+              <Route path="commander-performance" element={<CommanderPerformancePage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="send-order" element={<SendOrderPage />} />
               <Route path="messages" element={<ChatPage />} />
@@ -99,10 +104,11 @@ function App() {
               <Route path="submit-report" element={<SubmitReportPage />} />
               <Route path="my-reports" element={<ReportsPage />} />
               <Route path="district-map" element={<TacticalMapPage />} />
-              <Route path="alerts" element={<AlertsPage />} />
+              <Route path="alerts" element={<OfficerAlertsPage />} />
               <Route path="orders" element={<OrdersInboxPage />} />
               <Route path="incoming-reports" element={<IncomingPublicReportsPage />} />
               <Route path="manage-commanders" element={<ManageCommandersPage />} />
+              <Route path="commander-performance" element={<CommanderPerformancePage />} />
               <Route path="messages" element={<ChatPage />} />
               <Route path="settings" element={<SettingsPage />} />
             </Route>

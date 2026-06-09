@@ -94,6 +94,12 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('join_user', (userId) => {
+    if (userId) {
+      socket.join(`user_${userId}`);
+    }
+  });
+
   socket.on('disconnect', () => {
     console.log('Socket disconnected:', socket.id);
   });
@@ -111,6 +117,7 @@ app.use((err, req, res, next) => {
 // ========== Start server ==========
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
+  require('./services/overdueMonitor').startOverdueMonitor(io);
   console.log(`
 ╔════════════════════════════════════════════╗
 ║  Crime Intelligence Platform — SPF         ║

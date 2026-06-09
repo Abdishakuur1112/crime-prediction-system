@@ -14,6 +14,6 @@ router.post('/:id/reject', civilianController.rejectCivilianReport);
 router.post('/:id/resolve', civilianController.resolveCivilianReport);
 
 // Super admin only — view PII
-router.get('/:id/pii', requireRole('super_admin'), civilianController.getCivilianPII);
+router.get('/:id/pii', requireRole(['super_admin', 'admin']), civilianController.getCivilianPII);
 
 module.exports = router;

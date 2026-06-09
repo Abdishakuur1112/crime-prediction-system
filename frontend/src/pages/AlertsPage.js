@@ -8,7 +8,7 @@ import {
 } from '@mui/material';
 import {
   NotificationsActive, Whatshot, Warning, Refresh, DoneAll, CheckCircle, Schedule,
-  FiberManualRecord, Edit,
+  FiberManualRecord, Edit, DeleteOutline, DeleteSweep,
 } from '@mui/icons-material';
 
 const AlertsPage = () => {
@@ -45,6 +45,26 @@ const AlertsPage = () => {
     try {
       await alertsAPI.markAllRead();
       await fetchAlerts();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDelete = async (id) => {
+    try {
+      await alertsAPI.remove(id);
+      setAlerts(prev => prev.filter(a => a.id !== id));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleClearAll = async () => {
+    if (!window.confirm('Clear all alerts? This cannot be undone.')) return;
+    try {
+      await alertsAPI.clearAll();
+      setAlerts([]);
+      setUnreadCount(0);
     } catch (err) {
       console.error(err);
     }
@@ -112,6 +132,9 @@ const AlertsPage = () => {
     if (category === 'pending_review') {
       return { icon: <Schedule />, bg: '#FEF9C3', color: '#854D0E', label: 'PENDING REVIEW' };
     }
+    if (category === 'overdue') {
+      return { icon: <Schedule />, bg: '#FFFBEB', color: '#92400E', label: 'OVERTIME' };
+    }
     return { icon: <NotificationsActive />, bg: '#EFF6FF', color: '#1E40AF', label: 'INFO' };
   };
 
@@ -137,6 +160,10 @@ const AlertsPage = () => {
           <Button size="small" startIcon={<DoneAll />} variant="outlined" onClick={handleMarkAllRead}>
             Mark all read
           </Button>
+          <Button size="small" color="error" startIcon={<DeleteSweep />} variant="outlined"
+            onClick={handleClearAll} disabled={alerts.length === 0}>
+            Clear all
+          </Button>
         </Box>
       </Box>
 
@@ -148,15 +175,22 @@ const AlertsPage = () => {
           sx={{ '& .MuiToggleButton-root': { px: 2, py: 0.5, fontSize: 12 } }}
         >
           <ToggleButton value="all">All</ToggleButton>
+          {!isAdmin && (
+            <ToggleButton value="overdue" sx={{ '&.Mui-selected': { bgcolor: '#FFFBEB', color: '#92400E' } }}>
+              Overtime
+            </ToggleButton>
+          )}
           <ToggleButton value="critical" sx={{ '&.Mui-selected': { bgcolor: '#FEF2F2', color: '#991B1B' } }}>
             P1 Critical
           </ToggleButton>
           <ToggleButton value="cluster" sx={{ '&.Mui-selected': { bgcolor: '#FFF7ED', color: '#9A3412' } }}>
             Clusters
           </ToggleButton>
-          <ToggleButton value="pending_review" sx={{ '&.Mui-selected': { bgcolor: '#FEF9C3', color: '#854D0E' } }}>
-            Pending review
-          </ToggleButton>
+          {isAdmin && (
+            <ToggleButton value="pending_review" sx={{ '&.Mui-selected': { bgcolor: '#FEF9C3', color: '#854D0E' } }}>
+              Pending review
+            </ToggleButton>
+          )}
         </ToggleButtonGroup>
       </Box>
 
@@ -216,6 +250,10 @@ const AlertsPage = () => {
                     <Typography variant="caption" sx={{ fontSize: 10, color: 'text.secondary', whiteSpace: 'nowrap' }}>
                       {timeAgo(a.created_at)}
                     </Typography>
+                    <IconButton size="small" title="Delete"
+                      onClick={(e) => { e.stopPropagation(); handleDelete(a.id); }}>
+                      <DeleteOutline sx={{ fontSize: 16, color: 'text.secondary' }} />
+                    </IconButton>
                     {isAdmin && a.category === 'pending_review' && (
                       <Chip
                         label="Review"

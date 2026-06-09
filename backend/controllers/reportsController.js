@@ -18,6 +18,31 @@ const generateReportCode = async () => {
 };
 
 /**
+ * Unified official code for ALL crime_reports (civilian- or officer-sourced),
+ * sequential by arrival: RPT-YYYY-NNNN.
+ */
+const generateRptCode = async () => {
+  const year = new Date().getFullYear();
+  const [rows] = await pool.query(
+    "SELECT COUNT(*) AS count FROM crime_reports WHERE report_code LIKE ?",
+    [`RPT-${year}-%`]
+  );
+  return `RPT-${year}-${(rows[0].count + 1).toString().padStart(4, '0')}`;
+};
+
+/**
+ * Origin code for an officer-filed report: INC-YYYY-NNNN (parallel to CIV-YYYY-NNNN).
+ */
+const generateOfficerSourceCode = async () => {
+  const year = new Date().getFullYear();
+  const [rows] = await pool.query(
+    "SELECT COUNT(*) AS count FROM crime_reports WHERE source_code LIKE ?",
+    [`INC-${year}-%`]
+  );
+  return `INC-${year}-${(rows[0].count + 1).toString().padStart(4, '0')}`;
+};
+
+/**
  * POST /api/reports
  * Submit a new crime report
  */
@@ -26,7 +51,7 @@ const createReport = async (req, res) => {
     const {
       crime_type_text, sector, latitude, longitude,
       description, severity, occurred_at, witnesses_count = 0,
-      casualties_count = 0, estimated_loss_usd = 0
+      casualties_count = 0, estimated_loss_usd = 0, commander_id = null
     } = req.body;
 
     // District is taken automatically from the officer's profile —
@@ -43,15 +68,48 @@ const createReport = async (req, res) => {
     if (!crime_type_text || !crime_type_text.trim()) {
       return res.status(400).json({ success: false, message: 'Crime type is required.' });
     }
-    if (!sector || !sector.trim()) {
-      return res.status(400).json({ success: false, message: 'Area / sector is required.' });
-    }
-    if (!latitude || !longitude || !description || !severity || !occurred_at) {
+    if (!latitude || !longitude || !description) {
       return res.status(400).json({
         success: false,
-        message: 'Required: latitude, longitude, description, severity, occurred_at'
+        message: 'Required: latitude, longitude, description'
       });
     }
+    // Civilian-style intake: sector/severity/time are optional with defaults.
+    const finalSector = (sector && sector.trim()) ? sector.trim() : 'Not specified';
+    const finalSeverity = ['P1', 'P2', 'P3', 'P4'].includes(severity) ? severity : 'P3';
+    const finalOccurredAt = occurred_at || new Date();
+
+    // Optional scene photo (reuses the civilian upload handler / folder).
+    const photoPath = req.file ? `/uploads/civilian/${req.file.filename}` : null;
+
+    // Officer selects an available commander on the form. Validate up-front so
+    // we never leave an orphaned report if the choice is invalid.
+    let chosenCommander = null;
+    if (commander_id) {
+      const [cmd] = await pool.query(
+        `SELECT id, full_name, role, district_id, is_available, is_active FROM users WHERE id = ?`,
+        [commander_id]
+      );
+      if (cmd.length === 0 || cmd[0].role !== 'commander') {
+        return res.status(400).json({ success: false, message: 'Selected commander not found.' });
+      }
+      chosenCommander = cmd[0];
+      if (chosenCommander.district_id !== district_id) {
+        return res.status(400).json({ success: false, message: 'Commander is not in your district.' });
+      }
+      if (!chosenCommander.is_active || !chosenCommander.is_available) {
+        return res.status(400).json({ success: false, message: 'Commander is not available.' });
+      }
+      const [active] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM commander_assignments
+         WHERE commander_id = ? AND status IN ('dispatched','acknowledged','in_progress')`,
+        [commander_id]
+      );
+      if (active[0].cnt > 0) {
+        return res.status(400).json({ success: false, message: `${chosenCommander.full_name} already has an active case.` });
+      }
+    }
+    const initialStatus = chosenCommander ? 'dispatched' : 'open';
 
     // Try to match the typed crime type to a known type (for AI categorisation).
     // If no match, crime_type_id stays NULL — crime_type_text is always stored.
@@ -64,17 +122,18 @@ const createReport = async (req, res) => {
       crimeTypeId = matchRows[0].id;
     }
 
-    const reportCode = await generateReportCode();
+    const reportCode = await generateRptCode();
+    const sourceCode = await generateOfficerSourceCode();
 
     const [result] = await pool.query(
       `INSERT INTO crime_reports
-        (report_code, reported_by, crime_type_id, crime_type_text, district_id, sector,
-         latitude, longitude, description, severity, occurred_at,
+        (report_code, source_code, reported_by, crime_type_id, crime_type_text, district_id, sector,
+         latitude, longitude, description, photo_path, severity, occurred_at,
          witnesses_count, casualties_count, estimated_loss_usd, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`,
-      [reportCode, req.user.id, crimeTypeId, crime_type_text.trim(), district_id, sector.trim(),
-       latitude, longitude, description, severity, occurred_at,
-       witnesses_count, casualties_count, estimated_loss_usd]
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [reportCode, sourceCode, req.user.id, crimeTypeId, crime_type_text.trim(), district_id, finalSector,
+       latitude, longitude, description, photoPath, finalSeverity, finalOccurredAt,
+       witnesses_count, casualties_count, estimated_loss_usd, initialStatus]
     );
 
     // Fetch the full report with joins for the response
@@ -93,11 +152,37 @@ const createReport = async (req, res) => {
     const newReport = reportRows[0];
     const io = req.app.get('io');
 
+    // Direct dispatch to the officer-selected commander (no pending step).
+    let assignment = null;
+    if (chosenCommander) {
+      const deadlineMap = { P1: 5, P2: 10, P3: 20, P4: 30 };
+      const deadline = deadlineMap[finalSeverity] || 30;
+      const [asg] = await pool.query(
+        `INSERT INTO commander_assignments
+          (crime_report_id, commander_id, dispatched_by_officer_id,
+           dispatch_notes, severity_at_dispatch, response_deadline_minutes)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [newReport.id, chosenCommander.id, req.user.id, 'Filed and dispatched by officer', finalSeverity, deadline]
+      );
+      assignment = { commander_id: chosenCommander.id, commander_name: chosenCommander.full_name, assignment_id: asg.insertId };
+      if (io) {
+        io.emit('commander_assignment', {
+          assignment_id: asg.insertId, commander_id: chosenCommander.id, crime_report_id: newReport.id,
+          severity: finalSeverity, deadline_minutes: deadline,
+          message: `🚨 New assignment! Respond within ${deadline} minutes.`,
+          dispatched_by: req.user.full_name, is_reassignment: false,
+        });
+      }
+    }
+
     // Respond to the officer immediately — heavy work runs in the background
     res.status(201).json({
       success: true,
-      message: 'Crime report submitted successfully',
-      report: newReport
+      message: assignment
+        ? `Report filed and dispatched to ${assignment.commander_name}.`
+        : 'Report filed (open — no commander selected).',
+      report: newReport,
+      assignment,
     });
 
     // ===== BACKGROUND PROCESSING (does not block the response) =====

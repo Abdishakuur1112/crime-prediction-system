@@ -296,8 +296,8 @@ const TacticalMapPage = () => {
               >
                 <MapInvalidator />
                 <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a> contributors'
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  attribution='&copy; <a href="https://carto.com/">CARTO</a> &copy; OpenStreetMap contributors'
+                  url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png"
                   maxZoom={19}
                 />
 
@@ -307,7 +307,7 @@ const TacticalMapPage = () => {
                   <Circle
                     key={h.id}
                     center={[parseFloat(h.center_latitude), parseFloat(h.center_longitude)]}
-                    radius={h.radius_meters}
+                    radius={h.radius_meters || 400}
                     pathOptions={{
                       color: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',
                       fillColor: h.risk_level === 'CRITICAL' ? '#DC2626' : h.risk_level === 'HIGH' ? '#D97706' : '#2563EB',

@@ -55,7 +55,7 @@ const DispatchToCommanderDialog = ({ open, onClose, report, onSuccess, isReassig
       // Not-yet-accepted civilian report: create the official record now, so
       // nothing is committed if the officer cancels before this point.
       if (report.civilianReportId) {
-        const acc = await api.post(`/civilian-reports/${report.civilianReportId}/accept`);
+        const acc = await api.post(`/civilian-reports/${report.civilianReportId}/accept`, { severity: severityP });
         crimeReportId = acc.data.crime_report_id;
       }
       const res = await api.post('/commander/dispatch', {

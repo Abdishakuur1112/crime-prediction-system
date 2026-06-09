@@ -18,6 +18,11 @@ const listUsers = async (req, res) => {
     `;
     const params = [];
 
+    // A regular admin manages officers only; super_admin sees every role.
+    if (req.user.role !== 'super_admin') {
+      query += ` AND u.role = 'officer'`;
+    }
+
     if (role) { query += ' AND u.role = ?'; params.push(role); }
     if (district_id) { query += ' AND u.district_id = ?'; params.push(district_id); }
     if (is_active !== undefined) { query += ' AND u.is_active = ?'; params.push(is_active === 'true'); }
@@ -65,15 +70,47 @@ const getUser = async (req, res) => {
  * POST /api/users
  * Create a new user (admin only)
  */
+/**
+ * Generate the next sequential service ID for a prefix, e.g. SPF-0004, CMD-003.
+ */
+async function nextServiceId(prefix, pad) {
+  const [rows] = await pool.query(
+    'SELECT service_id FROM users WHERE service_id LIKE ?',
+    [prefix + '%']
+  );
+  let max = 0;
+  const re = new RegExp('^' + prefix.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&') + '(\\d+)$');
+  for (const r of rows) {
+    const m = (r.service_id || '').match(re);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return prefix + String(max + 1).padStart(pad, '0');
+}
+
 const createUser = async (req, res) => {
   try {
-    const { service_id, full_name, email, phone, password, role, rank, district_id } = req.body;
+    let { service_id, full_name, email, phone, password, role, rank, district_id } = req.body;
 
-    if (!service_id || !full_name || !email || !password || !role) {
+    if (!full_name || !email || !password || !role) {
       return res.status(400).json({
         success: false,
-        message: 'Required fields: service_id, full_name, email, password, role.'
+        message: 'Required fields: full_name, email, password, role.'
       });
+    }
+
+    // Only a super admin may create admin / super_admin / commander accounts.
+    if (['admin', 'super_admin', 'commander'].includes(role) && req.user.role !== 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        message: `Only a super admin can create a ${role} account.`
+      });
+    }
+
+    // Auto-generate the service ID for officers (SPF-####) and commanders (CMD-###).
+    if (!service_id || !service_id.trim()) {
+      if (role === 'officer') service_id = await nextServiceId('SPF-', 4);
+      else if (role === 'commander') service_id = await nextServiceId('CMD-', 3);
+      else return res.status(400).json({ success: false, message: 'service_id is required.' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);

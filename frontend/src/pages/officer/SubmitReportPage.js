@@ -1,16 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { reportsAPI } from '../../services/api';
+import api, { reportsAPI } from '../../services/api';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import {
   Box, Card, Typography, TextField, Button, Grid, Alert, CircularProgress,
-  Chip, ToggleButton, ToggleButtonGroup, InputAdornment, Divider,
+  Chip, Divider, MenuItem,
 } from '@mui/material';
 import {
   AddCircle, Save, ArrowBack, LocationOn, Warning,
-  AccessTime, Description as DescIcon, Person, AttachMoney, MyLocation,
+  Description as DescIcon, Person, MyLocation,
 } from '@mui/icons-material';
 
 // Fix Leaflet default marker icons
@@ -45,6 +45,9 @@ const SubmitReportPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(null);
   const [error, setError] = useState('');
+  const [commanders, setCommanders] = useState([]);
+  const [photoFile, setPhotoFile] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState(null);
   const mapRef = useRef(null);
 
   // The officer's own district (locked — cannot be changed)
@@ -58,6 +61,7 @@ const SubmitReportPage = () => {
     description: '',
     severity: 'P3',
     occurred_at: new Date().toISOString().slice(0, 16),
+    commander_id: '',
     witnesses_count: 0,
     casualties_count: 0,
     estimated_loss_usd: 0,
@@ -68,12 +72,16 @@ const SubmitReportPage = () => {
       try {
         const dRes = await reportsAPI.getDistricts();
         setDistricts(dRes.data.districts);
+        if (user?.district_id) {
+          const cRes = await api.get(`/commander/available-commanders/${user.district_id}`);
+          setCommanders(cRes.data.commanders || []);
+        }
       } catch (err) {
         setError('Failed to load form data.');
       }
     };
     fetchData();
-  }, []);
+  }, [user]);
 
   // Default the map + coordinates to the centre of the officer's district
   useEffect(() => {
@@ -102,20 +110,25 @@ const SubmitReportPage = () => {
       setError('Please enter the crime type.');
       return;
     }
-    if (!form.sector.trim()) {
-      setError('Please enter the area / sector.');
-      return;
-    }
 
     setSubmitting(true);
     try {
-      const res = await reportsAPI.create({
-        ...form,
-        latitude: parseFloat(form.latitude),
-        longitude: parseFloat(form.longitude),
-        witnesses_count: parseInt(form.witnesses_count) || 0,
-        casualties_count: parseInt(form.casualties_count) || 0,
-        estimated_loss_usd: parseFloat(form.estimated_loss_usd) || 0,
+      const fd = new FormData();
+      fd.append('crime_type_text', form.crime_type_text);
+      fd.append('sector', form.sector || '');
+      fd.append('latitude', form.latitude);
+      fd.append('longitude', form.longitude);
+      fd.append('description', form.description || '');
+      fd.append('severity', form.severity);
+      fd.append('occurred_at', new Date().toISOString().slice(0, 19).replace('T', ' '));
+      if (form.commander_id) fd.append('commander_id', form.commander_id);
+      fd.append('witnesses_count', parseInt(form.witnesses_count) || 0);
+      fd.append('casualties_count', parseInt(form.casualties_count) || 0);
+      fd.append('estimated_loss_usd', parseFloat(form.estimated_loss_usd) || 0);
+      if (photoFile) fd.append('photo', photoFile);
+
+      const res = await api.post('/reports', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
       });
       setSuccess(res.data.report);
       setTimeout(() => navigate('/officer/my-reports'), 2500);
@@ -198,28 +211,26 @@ const SubmitReportPage = () => {
                 helperText="Type the crime type"
               />
             </Grid>
-
             <Grid item xs={12} md={6}>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-                Severity level
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
+                Severity *
               </Typography>
-              <ToggleButtonGroup
-                exclusive size="small" value={form.severity}
-                onChange={(e, val) => val && setForm({ ...form, severity: val })}
-                sx={{ width: '100%', '& .MuiToggleButton-root': { flex: 1, py: 0.6 } }}
-              >
-                {['P1', 'P2', 'P3', 'P4'].map(p => (
-                  <ToggleButton key={p} value={p} sx={{
-                    fontSize: 11, fontWeight: 500,
-                    '&.Mui-selected': {
-                      bgcolor: severityColors[p].bg,
-                      color: severityColors[p].color,
-                    }
-                  }}>
-                    {p} {p === 'P1' ? 'Critical' : p === 'P2' ? 'High' : p === 'P3' ? 'Medium' : 'Low'}
-                  </ToggleButton>
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                {[{ p: 'P1', l: 'Critical' }, { p: 'P2', l: 'High' }, { p: 'P3', l: 'Medium' }, { p: 'P4', l: 'Low' }].map(s => (
+                  <Box key={s.p} onClick={() => setForm({ ...form, severity: s.p })}
+                    sx={{
+                      flex: 1, cursor: 'pointer', textAlign: 'center', py: 0.9, borderRadius: 1.5,
+                      border: '1.5px solid',
+                      borderColor: form.severity === s.p ? severityColors[s.p].color : 'divider',
+                      bgcolor: form.severity === s.p ? severityColors[s.p].bg : 'transparent',
+                      color: form.severity === s.p ? severityColors[s.p].color : 'text.secondary',
+                      transition: 'all .15s',
+                    }}>
+                    <Typography sx={{ fontSize: 11, fontWeight: 700, lineHeight: 1.2 }}>{s.p}</Typography>
+                    <Typography sx={{ fontSize: 10, lineHeight: 1.2 }}>{s.l}</Typography>
+                  </Box>
                 ))}
-              </ToggleButtonGroup>
+              </Box>
             </Grid>
           </Grid>
 
@@ -247,12 +258,12 @@ const SubmitReportPage = () => {
 
             <Grid item xs={12} md={6}>
               <TextField
-                fullWidth size="small" required
+                fullWidth size="small"
                 label="Area / sector"
                 value={form.sector}
                 onChange={(e) => setForm({ ...form, sector: e.target.value })}
                 placeholder="e.g. KM4 junction, Bakaaro market..."
-                helperText="Required — specify the exact area"
+                helperText="Optional"
               />
             </Grid>
           </Grid>
@@ -273,8 +284,8 @@ const SubmitReportPage = () => {
                 whenCreated={(map) => { mapRef.current = map; }}
               >
                 <TileLayer
-                  attribution='&copy; OpenStreetMap contributors'
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  attribution='&copy; <a href="https://carto.com/">CARTO</a> &copy; OpenStreetMap contributors'
+                  url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png"
                 />
                 <LocationPicker
                   position={form.latitude && form.longitude
@@ -304,56 +315,53 @@ const SubmitReportPage = () => {
 
           <Divider sx={{ my: 2.5 }} />
 
-          {/* ===== TIME & IMPACT ===== */}
+          {/* ===== DISPATCH & EVIDENCE ===== */}
           <Typography sx={{
             fontSize: 11, letterSpacing: 1, textTransform: 'uppercase',
             color: 'text.secondary', fontWeight: 500, mb: 1.5,
           }}>
-            <AccessTime sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'middle' }} />
-            Time & impact
+            <Person sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'middle' }} />
+            Dispatch &amp; evidence
           </Typography>
 
           <Grid container spacing={2}>
             <Grid item xs={12} md={6}>
               <TextField
-                fullWidth size="small" type="datetime-local" required
-                label="When did it occur?"
-                value={form.occurred_at}
-                onChange={(e) => setForm({ ...form, occurred_at: e.target.value })}
-                InputLabelProps={{ shrink: true }}
-              />
+                select fullWidth size="small"
+                label="Assign to commander"
+                value={form.commander_id}
+                onChange={(e) => setForm({ ...form, commander_id: e.target.value })}
+                helperText={commanders.length ? 'Available commanders in your district' : 'No available commander right now'}
+              >
+                <MenuItem value=""><em>None — leave open</em></MenuItem>
+                {commanders.map(c => (
+                  <MenuItem key={c.id} value={c.id}>
+                    {c.full_name}{c.rank ? ` · ${c.rank}` : ''} ({c.service_id})
+                  </MenuItem>
+                ))}
+              </TextField>
             </Grid>
-            <Grid item xs={4} md={2}>
-              <TextField
-                fullWidth size="small" type="number" label="Witnesses"
-                value={form.witnesses_count}
-                onChange={(e) => setForm({ ...form, witnesses_count: e.target.value })}
-                InputProps={{
-                  startAdornment: <InputAdornment position="start"><Person sx={{ fontSize: 16 }} /></InputAdornment>
-                }}
-              />
-            </Grid>
-            <Grid item xs={4} md={2}>
-              <TextField
-                fullWidth size="small" type="number" label="Casualties"
-                value={form.casualties_count}
-                onChange={(e) => setForm({ ...form, casualties_count: e.target.value })}
-              />
-            </Grid>
-            <Grid item xs={4} md={2}>
-              <TextField
-                fullWidth size="small" type="number" label="Loss (USD)"
-                value={form.estimated_loss_usd}
-                onChange={(e) => setForm({ ...form, estimated_loss_usd: e.target.value })}
-                InputProps={{
-                  startAdornment: <InputAdornment position="start"><AttachMoney sx={{ fontSize: 16 }} /></InputAdornment>
-                }}
-              />
+            <Grid item xs={12} md={6}>
+              <Button variant="outlined" component="label" fullWidth size="small" sx={{ height: 40 }}>
+                {photoFile ? 'Change scene photo' : 'Add scene photo (optional)'}
+                <input type="file" hidden accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files[0];
+                    setPhotoFile(f || null);
+                    setPhotoPreview(f ? URL.createObjectURL(f) : null);
+                  }} />
+              </Button>
+              {photoPreview && (
+                <Box sx={{ mt: 1 }}>
+                  <img src={photoPreview} alt="scene preview" style={{ maxHeight: 120, borderRadius: 6 }} />
+                </Box>
+              )}
             </Grid>
           </Grid>
 
           <Divider sx={{ my: 2.5 }} />
 
+          {/* ===== TIME & IMPACT ===== */}
           {/* ===== DESCRIPTION ===== */}
           <Typography sx={{
             fontSize: 11, letterSpacing: 1, textTransform: 'uppercase',

@@ -443,7 +443,7 @@ exports.getOfficerCases = async (req, res) => {
     let statusFilter = '';
     const params = [req.user.id];
     if (status === 'investigating') {
-      statusFilter = `AND cr.status = 'in_progress'`;
+      statusFilter = `AND cr.status IN ('dispatched','in_progress')`;
     } else if (status === 'resolved') {
       statusFilter = `AND cr.status = 'resolved'`;
     } else if (status === 'disputed') {
@@ -462,7 +462,12 @@ exports.getOfficerCases = async (req, res) => {
         commander.rank as commander_rank,
         civ.id as civilian_id, civ.submission_code, civ.feedback_satisfied, civ.feedback_text
       FROM crime_reports cr
-      JOIN commander_assignments ca ON ca.crime_report_id = cr.id
+      JOIN commander_assignments ca ON ca.id = (
+        SELECT ca2.id FROM commander_assignments ca2
+        WHERE ca2.crime_report_id = cr.id
+        ORDER BY ca2.dispatched_at DESC, ca2.id DESC
+        LIMIT 1
+      )
       LEFT JOIN users commander ON ca.commander_id = commander.id
       LEFT JOIN districts d ON cr.district_id = d.id
       LEFT JOIN civilian_reports civ ON civ.crime_report_id = cr.id
@@ -477,6 +482,44 @@ exports.getOfficerCases = async (req, res) => {
   } catch (err) {
     console.error('getOfficerCases error:', err);
     res.status(500).json({ success: false, message: 'Failed to load cases.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/cases/:reportId/remind
+// Officer nudges the assigned commander to open/start the case
+// ===========================================================
+exports.remindCommander = async (req, res) => {
+  try {
+    const { reportId } = req.params;
+    const [rows] = await pool.query(
+      `SELECT ca.id AS assignment_id, ca.commander_id, ca.status AS assignment_status,
+              cr.report_code, cr.district_id, cmd.full_name AS commander_name
+       FROM commander_assignments ca
+       JOIN crime_reports cr ON ca.crime_report_id = cr.id
+       LEFT JOIN users cmd ON ca.commander_id = cmd.id
+       WHERE ca.crime_report_id = ? AND ca.dispatched_by_officer_id = ?
+       ORDER BY ca.dispatched_at DESC, ca.id DESC LIMIT 1`,
+      [reportId, req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    }
+    const a = rows[0];
+    const message = `🔔 Reminder from ${req.user.full_name}: please open and start case ${a.report_code}.`;
+    const io = req.app.get('io');
+    if (io && a.commander_id) {
+      io.to(`user_${a.commander_id}`).emit('assignment_reminder', {
+        assignment_id: a.assignment_id,
+        report_code: a.report_code,
+        commander_id: a.commander_id,
+        message,
+      });
+    }
+    res.json({ success: true, message: `Reminder sent to ${a.commander_name || 'commander'}.` });
+  } catch (err) {
+    console.error('remindCommander error:', err);
+    res.status(500).json({ success: false, message: 'Failed to send reminder.' });
   }
 };
 
@@ -751,5 +794,164 @@ exports.resetDistrictCommanderPassword = async (req, res) => {
   } catch (err) {
     console.error('resetDistrictCommanderPassword error:', err);
     res.status(500).json({ success: false, message: 'Failed to reset password.' });
+  }
+};
+
+// ===========================================================
+// COMMANDER — Refer a case back (release the assignment)
+// POST /api/commander/assignments/:id/refer-back
+// ===========================================================
+exports.referBackAssignment = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { reason } = req.body;
+    const [rows] = await pool.query(
+      `SELECT * FROM commander_assignments WHERE id = ? AND commander_id = ?`,
+      [id, req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Assignment not found.' });
+    }
+    const a = rows[0];
+    if (!['dispatched', 'acknowledged', 'in_progress'].includes(a.status)) {
+      return res.status(400).json({ success: false, message: `Cannot refer back — status is ${a.status}.` });
+    }
+
+    await pool.query(`UPDATE commander_assignments SET status = 'reassigned' WHERE id = ?`, [id]);
+    await pool.query(`UPDATE crime_reports SET status = 'open' WHERE id = ?`, [a.crime_report_id]);
+
+    await logCaseHistory({
+      crime_report_id: a.crime_report_id,
+      actor: req.user,
+      action_type: 'referred_back',
+      from_status: a.status,
+      to_status: 'open',
+      comment: reason || 'Referred back by commander',
+      metadata: { assignment_id: id },
+    });
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('assignment_referred_back', {
+        crime_report_id: a.crime_report_id,
+        commander_id: req.user.id,
+        commander_name: req.user.full_name,
+      });
+    }
+    res.json({ success: true, message: 'Case referred back. It is now open for reassignment.' });
+  } catch (err) {
+    console.error('referBackAssignment error:', err);
+    res.status(500).json({ success: false, message: 'Failed to refer back.' });
+  }
+};
+
+// ===========================================================
+// COMMANDER PERFORMANCE — monitor commanders' workload & timing
+// GET /api/commander/performance
+// Officer -> own district; Admin -> all districts; super_admin excluded by route.
+// ===========================================================
+exports.getCommanderPerformance = async (req, res) => {
+  try {
+    const isOfficer = req.user.role === 'officer';
+    const params = [];
+    let districtFilter = '';
+    if (isOfficer) {
+      districtFilter = 'AND u.district_id = ?';
+      params.push(req.user.district_id);
+    }
+
+    const [commanders] = await pool.query(
+      `SELECT u.id, u.full_name, u.service_id, u.rank, u.district_id,
+              d.name AS district_name, u.is_active, u.is_available
+       FROM users u
+       LEFT JOIN districts d ON u.district_id = d.id
+       WHERE u.role = 'commander' ${districtFilter}
+       ORDER BY d.name, u.full_name`,
+      params
+    );
+
+    if (commanders.length === 0) {
+      return res.json({ success: true, commanders: [] });
+    }
+
+    const ids = commanders.map(c => c.id);
+    const [assignments] = await pool.query(
+      `SELECT ca.commander_id, ca.status, ca.severity_at_dispatch AS severity,
+              ca.response_deadline_minutes,
+              ca.dispatched_at, ca.acknowledged_at, ca.completed_at,
+              cr.report_code,
+              TIMESTAMPDIFF(MINUTE, ca.dispatched_at, ca.acknowledged_at) AS response_min,
+              TIMESTAMPDIFF(MINUTE, ca.dispatched_at, ca.completed_at) AS resolution_min
+       FROM commander_assignments ca
+       LEFT JOIN crime_reports cr ON ca.crime_report_id = cr.id
+       WHERE ca.commander_id IN (?)
+       ORDER BY ca.dispatched_at DESC`,
+      [ids]
+    );
+
+    const byCmd = {};
+    for (const a of assignments) {
+      (byCmd[a.commander_id] = byCmd[a.commander_id] || []).push(a);
+    }
+
+    const avg = (arr) => arr.length
+      ? Math.round((arr.reduce((s, x) => s + x, 0) / arr.length) * 10) / 10
+      : null;
+
+    const result = commanders.map(c => {
+      const list = byCmd[c.id] || [];
+      const handled = list.filter(a => a.status !== 'reassigned');
+      const active = list.filter(a => ['dispatched', 'acknowledged', 'in_progress'].includes(a.status));
+      const resolved = list.filter(a => a.status === 'completed');
+
+      const respVals = list.filter(a => a.response_min != null).map(a => a.response_min);
+      const resVals = resolved.filter(a => a.resolution_min != null).map(a => a.resolution_min);
+
+      const overdue = list.filter(a =>
+        a.status === 'timed_out' ||
+        (a.response_min != null && a.response_min > a.response_deadline_minutes)
+      ).length;
+
+      const onTimeResolved = resolved.filter(a =>
+        a.response_min == null || a.response_min <= a.response_deadline_minutes
+      ).length;
+      const on_time_rate = resolved.length ? Math.round((onTimeResolved / resolved.length) * 100) : null;
+
+      const cases = handled.map(a => ({
+        report_code: a.report_code,
+        severity: a.severity,
+        status: a.status,
+        dispatched_at: a.dispatched_at,
+        acknowledged_at: a.acknowledged_at,
+        completed_at: a.completed_at,
+        response_min: a.response_min,
+        resolution_min: a.resolution_min,
+        on_time: a.response_min == null ? null : a.response_min <= a.response_deadline_minutes,
+      }));
+
+      return {
+        id: c.id,
+        full_name: c.full_name,
+        service_id: c.service_id,
+        rank: c.rank,
+        district_id: c.district_id,
+        district_name: c.district_name,
+        is_active: c.is_active,
+        is_available: c.is_available,
+        assigned: handled.length,
+        resolved: resolved.length,
+        active: active.length,
+        avg_response_min: avg(respVals),
+        avg_resolution_min: avg(resVals),
+        overdue,
+        on_time_rate,
+        cases,
+      };
+    });
+
+    res.json({ success: true, commanders: result });
+  } catch (err) {
+    console.error('getCommanderPerformance error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load commander performance.' });
   }
 };

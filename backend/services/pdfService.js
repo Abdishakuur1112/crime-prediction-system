@@ -495,6 +495,104 @@ function renderPrediction(doc, data, startPageNum, showMeta) {
 }
 
 // ============================================================
+function cmdVerdict(c) {
+  if (!c.assigned) {
+    return { label: 'NO ACTIVITY', color: COLORS.gray, bg: COLORS.lightGray,
+      note: 'No cases assigned during this period.' };
+  }
+  const ot = c.on_time_rate == null ? 100 : c.on_time_rate;
+  if (ot >= 90 && c.overdue === 0) {
+    return { label: 'EXCELLENT', color: COLORS.green, bg: COLORS.greenBg,
+      note: `Resolved ${c.resolved} of ${c.assigned} cases with no delays - consistently on time.` };
+  }
+  if (ot >= 70 && c.overdue <= 1) {
+    return { label: 'GOOD', color: COLORS.blue, bg: COLORS.blueBg,
+      note: `Resolved ${c.resolved} of ${c.assigned} cases; responds on time ${ot}% of the time.` };
+  }
+  if (ot >= 50) {
+    return { label: 'FAIR', color: COLORS.amber, bg: COLORS.amberBg,
+      note: `Resolved ${c.resolved} of ${c.assigned} cases; ${c.overdue} delayed - response time can improve.` };
+  }
+  return { label: 'NEEDS ATTENTION', color: COLORS.red, bg: COLORS.redBg,
+    note: `Only ${ot}% on time with ${c.overdue} delay(s) - performance needs attention.` };
+}
+
+function commanderCard(doc, c, y) {
+  const x = PAGE.margin;
+  const w = PAGE.width - PAGE.margin * 2;
+  const h = 96;
+  const v = cmdVerdict(c);
+
+  doc.roundedRect(x, y, w, h, 6).fillAndStroke(COLORS.white, COLORS.border);
+  doc.rect(x, y, 5, h).fill(v.color);
+
+  doc.fillColor(COLORS.dark).font('Helvetica-Bold').fontSize(13)
+    .text(c.full_name, x + 16, y + 12, { width: w - 160 });
+  const meta = [c.rank, c.district_name ? `${c.district_name} District` : null, c.service_id]
+    .filter(Boolean).join('   -   ');
+  doc.fillColor(COLORS.gray).font('Helvetica').fontSize(8.5)
+    .text(meta, x + 16, y + 30, { width: w - 160 });
+
+  // Rating badge
+  const badgeW = 130, badgeH = 24, badgeX = x + w - badgeW - 14, badgeY = y + 14;
+  doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 12).fill(v.bg);
+  doc.fillColor(v.color).font('Helvetica-Bold').fontSize(10)
+    .text(v.label, badgeX, badgeY + 7, { width: badgeW, align: 'center' });
+
+  // Key stats
+  const stats = [
+    `Handled: ${c.assigned}`,
+    `Resolved: ${c.resolved}`,
+    `On-time: ${c.on_time_rate == null ? '-' : c.on_time_rate + '%'}`,
+    `Avg resolution: ${c.avg_resolution_min != null ? Math.round(c.avg_resolution_min) + ' min' : '-'}`,
+    `Delays: ${c.overdue}`,
+  ].join('       ');
+  doc.fillColor(COLORS.dark).font('Helvetica-Bold').fontSize(9)
+    .text(stats, x + 16, y + 52, { width: w - 30 });
+
+  // Assessment line
+  doc.fillColor(COLORS.gray).font('Helvetica').fontSize(8.5)
+    .text(`Assessment:  ${v.note}`, x + 16, y + 70, { width: w - 30 });
+
+  return y + h + 10;
+}
+
+function renderCommanderPerformance(doc, data, startPageNum, showMeta) {
+  let pageNum = startPageNum;
+  drawHeaderFooter(doc, pageNum);
+  const list = (data.commander_performance && data.commander_performance.commanders) || [];
+
+  let y = pageTitle(doc, 'Commander Performance Report',
+    `Performance assessment  -  ${data.scopeLabel}`);
+  if (showMeta) y = renderMetaBox(doc, data, y);
+
+  const resolved = list.reduce((s, c) => s + c.resolved, 0);
+  const handled = list.reduce((s, c) => s + c.assigned, 0);
+  doc.fillColor(COLORS.gray).font('Helvetica').fontSize(9)
+    .text(`${list.length} commander(s) assessed  -  ${handled} cases handled, ${resolved} resolved.`,
+      PAGE.margin, y);
+  y += 22;
+
+  if (list.length === 0) {
+    doc.fillColor(COLORS.gray).font('Helvetica').fontSize(10)
+      .text('No commanders found for this scope.', PAGE.margin, y + 6);
+    return pageNum;
+  }
+
+  for (const c of list) {
+    if (y + 106 > PAGE.height - 50) {
+      doc.addPage({ size: 'A4', margin: 0 });
+      pageNum++;
+      drawHeaderFooter(doc, pageNum);
+      y = pageTitle(doc, 'Commander Performance (continued)',
+        `Performance assessment  -  ${data.scopeLabel}`);
+    }
+    y = commanderCard(doc, c, y);
+  }
+
+  return pageNum;
+}
+
 // MAIN: build a report PDF for the requested sections.
 // data.sections = ['immediate'] | ['historical'] | ['prediction'] | ['immediate','historical','prediction']
 // ============================================================
@@ -530,6 +628,14 @@ async function generateReportPDF(data, res) {
     if (!first) { doc.addPage({ size: 'A4', margin: 0 }); }
     pageNum++;
     pageNum = renderPrediction(doc, data, pageNum, first);
+    first = false;
+  }
+
+  // COMMANDER PERFORMANCE
+  if (sections.includes('commander_performance') && data.commander_performance) {
+    if (!first) { doc.addPage({ size: 'A4', margin: 0 }); }
+    pageNum++;
+    pageNum = renderCommanderPerformance(doc, data, pageNum, first);
     first = false;
   }
 

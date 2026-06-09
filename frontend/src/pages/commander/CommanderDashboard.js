@@ -128,6 +128,16 @@ const CommanderDashboard = () => {
     }
   };
 
+  const handleReferBack = async (id) => {
+    try {
+      const res = await api.post(`/commander/assignments/${id}/refer-back`, {});
+      setFeedback({ severity: 'success', text: res.data.message });
+      fetchAll();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed.' });
+    }
+  };
+
   const handleComplete = async () => {
     if (!completeDialog.notes || completeDialog.notes.trim().length < 5) {
       setFeedback({ severity: 'warning', text: 'Please provide completion notes (min 5 chars).' });
@@ -244,6 +254,10 @@ const CommanderDashboard = () => {
                 )}
 
                 <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
+                  <Button variant="outlined" size="small" color="warning"
+                    onClick={() => handleReferBack(a.id)}>
+                    Refer back
+                  </Button>
                   {isPending && (
                     <Button variant="contained" size="small" startIcon={<Search />}
                       onClick={() => handleStartInvestigation(a.id)}

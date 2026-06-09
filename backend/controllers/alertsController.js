@@ -83,4 +83,37 @@ const markAllAsRead = async (req, res) => {
   }
 };
 
-module.exports = { listAlerts, markAsRead, markAllAsRead };
+/**
+ * DELETE /api/alerts/:id
+ * Delete a single alert (only the recipient's own)
+ */
+const deleteAlert = async (req, res) => {
+  try {
+    await pool.query(
+      'DELETE FROM alerts WHERE id = ? AND recipient_user_id = ?',
+      [req.params.id, req.user.id]
+    );
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed.' });
+  }
+};
+
+/**
+ * DELETE /api/alerts
+ * Clear all of the current user's alerts (optionally only read ones)
+ */
+const clearAlerts = async (req, res) => {
+  try {
+    const onlyRead = req.query.onlyRead === 'true';
+    const sql = onlyRead
+      ? 'DELETE FROM alerts WHERE recipient_user_id = ? AND is_read = TRUE'
+      : 'DELETE FROM alerts WHERE recipient_user_id = ?';
+    await pool.query(sql, [req.user.id]);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed.' });
+  }
+};
+
+module.exports = { listAlerts, markAsRead, markAllAsRead, deleteAlert, clearAlerts };

@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import {
   Inbox, Cancel, Visibility, Refresh, LocationOn, AccessTime, PhotoCamera,
-  Shield, Star, Search, CheckCircle, ReportProblem, Replay, Lock, History,
+  Shield, Star, Search, CheckCircle, ReportProblem, Replay, Lock, History, NotificationsActive,
 } from '@mui/icons-material';
 import api from '../../services/api';
 import DispatchToCommanderDialog from '../../components/dialogs/DispatchToCommanderDialog';
@@ -192,6 +192,15 @@ const IncomingPublicReportsPage = () => {
     );
   };
 
+  const handleRemind = async (c) => {
+    try {
+      const res = await api.post(`/commander/cases/${c.id}/remind`);
+      setFeedback({ severity: 'success', text: res.data.message || 'Reminder sent.' });
+    } catch (err) {
+      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed to send reminder.' });
+    }
+  };
+
   const renderCaseCard = (c, tabType) => {
     const sev = SEVERITY_COLORS[c.severity] || SEVERITY_COLORS.P3;
     return (
@@ -242,6 +251,23 @@ const IncomingPublicReportsPage = () => {
               </Box>
             )}
           </>
+        )}
+
+        {/* Investigating: show whether the commander has opened it + reminder */}
+        {tabType === 'investigating' && c.status === 'dispatched' && (
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between"
+            sx={{ mt: 1, flexWrap: 'wrap', gap: 1 }}>
+            <Chip label="Awaiting commander — not opened yet" size="small"
+              sx={{ bgcolor: '#FEF3C7', color: '#92400E', fontSize: 10, fontWeight: 600 }} />
+            <Button size="small" variant="contained" startIcon={<NotificationsActive />}
+              onClick={() => handleRemind(c)} sx={{ bgcolor: '#B45309', '&:hover': { bgcolor: '#92400E' } }}>
+              Send reminder
+            </Button>
+          </Stack>
+        )}
+        {tabType === 'investigating' && c.status === 'in_progress' && (
+          <Chip label="Commander investigating" size="small"
+            sx={{ bgcolor: '#DBEAFE', color: '#1E40AF', fontSize: 10, fontWeight: 600, mt: 1 }} />
         )}
 
         {/* Actions per tab */}

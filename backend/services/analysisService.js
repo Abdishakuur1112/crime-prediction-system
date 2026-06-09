@@ -3,9 +3,10 @@ const axios = require('axios');
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || 'http://localhost:5001';
 
-// Cluster detection threshold: how many incidents in the same district
+// Cluster detection threshold: how many P2/P3 incidents in the same district
 // within the time window triggers a "crime cluster" alert.
-const CLUSTER_THRESHOLD = 5;
+// (Lower this for testing/demos with little data.)
+const CLUSTER_THRESHOLD = 10;
 const CLUSTER_WINDOW_HOURS = 24;
 
 /**
@@ -40,6 +41,7 @@ const detectCluster = async (districtId) => {
               MAX(occurred_at) as last_incident
        FROM crime_reports
        WHERE district_id = ?
+         AND severity IN ('P2','P3')
          AND occurred_at >= NOW() - INTERVAL ? HOUR`,
       [districtId, CLUSTER_WINDOW_HOURS]
     );
@@ -57,6 +59,7 @@ const detectCluster = async (districtId) => {
         `SELECT cr.crime_type_text as crime_type, COUNT(*) as count
          FROM crime_reports cr
          WHERE cr.district_id = ?
+           AND cr.severity IN ('P2','P3')
            AND cr.occurred_at >= NOW() - INTERVAL ? HOUR
          GROUP BY cr.crime_type_text
          ORDER BY count DESC`,

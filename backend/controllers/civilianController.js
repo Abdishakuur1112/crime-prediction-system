@@ -1,5 +1,7 @@
 const { pool } = require('../config/database');
 const path = require('path');
+const notificationService = require('../services/notificationService');
+const analysisService = require('../services/analysisService');
 
 // ===========================================================
 // Helper: Generate unique submission code (CIV-2026-NNNN)
@@ -18,7 +20,7 @@ async function generateSubmissionCode() {
 // Helper: Strip PII for non-super-admin viewers
 // ===========================================================
 function stripPII(report, userRole) {
-  if (userRole === 'super_admin') return report;
+  if (userRole === 'super_admin' || userRole === 'admin') return report;
   const safe = { ...report };
   safe.full_name = 'Anonymous citizen';
   safe.phone = '[PROTECTED]';
@@ -92,23 +94,25 @@ exports.submitReport = async (req, res) => {
       [result.insertId]
     );
 
-    // === Real-time alert — only for CRITICAL/HIGH ===
+    // === Real-time alert ===
     const io = req.app.get('io');
-    if (io && (sev === 'CRITICAL' || sev === 'HIGH')) {
-      // Notify admins + officers in that district
-      io.to('admins').emit('civilian_critical_alert', {
+    if (io) {
+      const payload = {
         submission_code: code,
         severity: sev,
         crime_type,
         district_id,
-        message: `🚨 ${sev}: ${crime_type} reported by civilian (${code})`,
-      });
-    } else if (io) {
-      io.to('admins').emit('civilian_new_report', {
-        submission_code: code,
-        severity: sev,
-        message: `New public report: ${crime_type} (${code})`,
-      });
+        message: (sev === 'CRITICAL' || sev === 'HIGH')
+          ? `🚨 ${sev}: ${crime_type} reported by civilian (${code})`
+          : `New public report: ${crime_type} (${code})`,
+      };
+      if (sev === 'CRITICAL' || sev === 'HIGH') {
+        io.to('admins').emit('civilian_critical_alert', payload);
+      } else {
+        io.to('admins').emit('civilian_new_report', payload);
+      }
+      // Notify officers in that district so their Incoming badge updates live
+      io.to(`district_${district_id}`).emit('civilian_new_report', payload);
     }
 
     res.status(201).json({
@@ -371,6 +375,7 @@ exports.getCivilianReport = async (req, res) => {
 exports.acceptCivilianReport = async (req, res) => {
   try {
     const { id } = req.params;
+    const { severity: confirmedSeverity } = req.body || {};
 
     const [rows] = await pool.query(
       `SELECT * FROM civilian_reports WHERE id = ?`,
@@ -395,7 +400,11 @@ exports.acceptCivilianReport = async (req, res) => {
       MEDIUM: 'P3',
       LOW: 'P4',
     };
-    const officerSeverity = severityMap[cr.severity] || 'P3';
+    // Officer-confirmed severity (from the dispatch dialog) takes precedence;
+    // fall back to the civilian-reported severity mapping.
+    const officerSeverity = ['P1', 'P2', 'P3', 'P4'].includes(confirmedSeverity)
+      ? confirmedSeverity
+      : (severityMap[cr.severity] || 'P3');
 
     // ===== Generate unique report_code (RPT-YYYY-NNNN) =====
     const year = new Date().getFullYear();
@@ -409,12 +418,12 @@ exports.acceptCivilianReport = async (req, res) => {
     const description = `[CIVILIAN REPORT ${cr.submission_code}] ${cr.description}`;
     const [insertResult] = await pool.query(
       `INSERT INTO crime_reports (
-        report_code, reported_by, crime_type_text, district_id, sector,
+        report_code, source_code, reported_by, crime_type_text, district_id, sector,
         latitude, longitude, description, severity, status,
         occurred_at, source, civilian_report_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, 'civilian', ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, 'civilian', ?)`,
       [
-        reportCode, req.user.id, cr.crime_type, cr.district_id,
+        reportCode, cr.submission_code, req.user.id, cr.crime_type, cr.district_id,
         cr.sector || 'Not specified',
         cr.latitude, cr.longitude, description, officerSeverity,
         cr.created_at, id,
@@ -444,6 +453,27 @@ exports.acceptCivilianReport = async (req, res) => {
         message: `Civilian report accepted: ${reportCode} (was ${cr.submission_code})`,
       });
     }
+
+    // ===== Critical alarm + cluster detection (same pipeline as officer-filed reports) =====
+    const [drow] = await pool.query('SELECT name FROM districts WHERE id = ?', [cr.district_id]);
+    const newReport = {
+      id: insertResult.insertId,
+      report_code: reportCode,
+      severity: officerSeverity,
+      district_id: cr.district_id,
+      crime_type_name: cr.crime_type,
+      district_name: drow[0]?.name || 'Unknown',
+      reported_by_name: req.user.full_name || 'Officer',
+    };
+    (async () => {
+      try {
+        await notificationService.notifyNewReport(newReport, io);
+        const cluster = await analysisService.detectCluster(cr.district_id);
+        if (cluster) await notificationService.notifyCluster(cluster, io);
+      } catch (bgErr) {
+        console.error('accept background processing error:', bgErr.message);
+      }
+    })();
 
     res.json({
       success: true,

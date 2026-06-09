@@ -78,6 +78,10 @@ export const analyticsAPI = {
     params: { days, sections },
     responseType: 'blob',
   }),
+  exportCommanderPerformancePDF: ({ district, commander } = {}) => api.get('/analytics/export/pdf', {
+    params: { sections: 'commander_performance', district, commander },
+    responseType: 'blob',
+  }),
 };
 
 // ===== ALERTS =====
@@ -85,6 +89,8 @@ export const alertsAPI = {
   list: (params) => api.get('/alerts', { params }),
   markRead: (id) => api.put(`/alerts/${id}/read`),
   markAllRead: () => api.put('/alerts/read-all'),
+  remove: (id) => api.delete(`/alerts/${id}`),
+  clearAll: () => api.delete('/alerts/clear'),
 };
 
 // ===== CHAT =====
@@ -125,6 +131,7 @@ export const commanderAPI = {
   listAvailable: (districtId) => api.get(`/commander/available-commanders/${districtId}`),
   dispatch: (data) => api.post('/commander/dispatch', data),
   getPendingConfirmations: () => api.get('/commander/officer-pending-confirmations'),
+  caseHistory: (reportId) => api.get(`/commander/case-history/${reportId}`),
   officerConfirm: (assignmentId, notes) => api.post(`/commander/officer-confirm/${assignmentId}`, { notes }),
   
   // Commander-side
@@ -133,6 +140,7 @@ export const commanderAPI = {
   complete: (id, completion_notes) => api.post(`/commander/assignments/${id}/complete`, { completion_notes }),
   toggleAvailability: (is_available) => api.post('/commander/toggle-availability', { is_available }),
   performance: () => api.get('/commander/performance'),
+  teamPerformance: () => api.get('/commander/team-performance'),
   
   // Admin
   leaderboard: () => api.get('/commander/leaderboard'),

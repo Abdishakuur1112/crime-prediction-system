@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { usersAPI, reportsAPI } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   Box, Card, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   TableContainer, Chip, Button, IconButton, Dialog, DialogTitle, DialogContent,
@@ -13,6 +14,8 @@ import {
 } from '@mui/icons-material';
 
 const PersonnelPage = () => {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
   const [users, setUsers] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -71,7 +74,9 @@ const PersonnelPage = () => {
     setError('');
     try {
       if (dialog.mode === 'add') {
-        await usersAPI.create(form);
+        const payload = { ...form };
+        if (payload.role === 'officer' || payload.role === 'commander') delete payload.service_id;
+        await usersAPI.create(payload);
         setSuccess('User created successfully');
       } else {
         const data = { ...form };
@@ -149,6 +154,7 @@ const PersonnelPage = () => {
             </Typography>
           </Card>
         </Grid>
+        {isSuperAdmin && (
         <Grid item xs={6} md={3}>
           <Card sx={{ p: 1.8 }}>
             <Typography sx={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary' }}>Admins</Typography>
@@ -157,6 +163,7 @@ const PersonnelPage = () => {
             </Typography>
           </Card>
         </Grid>
+        )}
         <Grid item xs={6} md={3}>
           <Card sx={{ p: 1.8 }}>
             <Typography sx={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary' }}>Officers</Typography>
@@ -271,17 +278,24 @@ const PersonnelPage = () => {
         <DialogContent>
           <Grid container spacing={2} sx={{ mt: 0 }}>
             <Grid item xs={6}>
-              <TextField fullWidth size="small" label="Service ID" required
-                value={form.service_id} onChange={(e) => setForm({ ...form, service_id: e.target.value })}
-                placeholder="SPF-4471"
-              />
+              {(dialog.mode === 'add' && (form.role === 'officer' || form.role === 'commander')) ? (
+                <TextField fullWidth size="small" label="Service ID" disabled
+                  value="Auto-generated"
+                  helperText={form.role === 'officer' ? 'SPF-#### assigned automatically' : 'CMD-### assigned automatically'} />
+              ) : (
+                <TextField fullWidth size="small" label="Service ID" required
+                  value={form.service_id} onChange={(e) => setForm({ ...form, service_id: e.target.value })}
+                  placeholder="SPF-4471"
+                />
+              )}
             </Grid>
             <Grid item xs={6}>
               <FormControl fullWidth size="small">
                 <InputLabel>Role</InputLabel>
                 <Select value={form.role} label="Role" onChange={(e) => setForm({ ...form, role: e.target.value })}>
                   <MenuItem value="officer">Officer</MenuItem>
-                  <MenuItem value="admin">Admin</MenuItem>
+                  {isSuperAdmin && <MenuItem value="commander">Commander</MenuItem>}
+                  {isSuperAdmin && <MenuItem value="admin">Admin</MenuItem>}
                 </Select>
               </FormControl>
             </Grid>

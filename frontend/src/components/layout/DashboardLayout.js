@@ -3,7 +3,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { getSocket } from '../../services/socket';
-import { alertsAPI, ordersAPI } from '../../services/api';
+import { alertsAPI, ordersAPI, civilianReportsAPI } from '../../services/api';
 import {
   Box, Drawer, AppBar, Toolbar, Typography, List, ListItem, ListItemButton,
   ListItemIcon, ListItemText, Avatar, IconButton, Badge, Tooltip, ToggleButtonGroup,
@@ -12,8 +12,9 @@ import {
 import {
   Dashboard, Description, Map, NotificationsActive, Psychology,
   People, Settings, LightMode, DarkMode, Notifications, Logout,
+  Speed,
   AddCircle, Forum, Campaign, Inbox, Shield, AdminPanelSettings, History,
-  Star,
+  Star, Groups,
 } from '@mui/icons-material';
 
 const SPF_NAVY = '#1B3A6B';
@@ -53,6 +54,8 @@ const adminMenu = [
   ]},
   { section: 'Administration', items: [
     { label: 'Personnel', icon: <People />, path: '/admin/personnel' },
+    { label: 'Civilians', icon: <Groups />, path: '/admin/civilians' },
+    { label: 'Commander Performance', icon: <Speed />, path: '/admin/commander-performance' },
     { label: 'Settings', icon: <Settings />, path: '/admin/settings' },
   ]},
 ];
@@ -71,15 +74,39 @@ const officerMenu = [
     { label: 'My dashboard', icon: <Dashboard />, path: '/officer/dashboard' },
     { label: 'File new report', icon: <AddCircle />, path: '/officer/submit-report' },
     { label: 'My reports', icon: <Description />, path: '/officer/my-reports' },
-    { label: 'Incoming Reports', icon: <Inbox />, path: '/officer/incoming-reports' },
+    { label: 'Incoming Reports', icon: <Inbox />, path: '/officer/incoming-reports', badgeKey: 'incoming' },
     { label: 'Manage Commanders', icon: <People />, path: '/officer/manage-commanders' },
+    { label: 'Commander Performance', icon: <Speed />, path: '/officer/commander-performance' },
     { label: 'District map', icon: <Map />, path: '/officer/district-map' },
     { label: 'Alerts', icon: <NotificationsActive />, path: '/officer/alerts' },
     { label: 'Orders', icon: <Inbox />, path: '/officer/orders', badgeKey: 'orders' },
-    { label: 'Messages', icon: <Forum />, path: '/officer/messages' },
+    { label: 'Messages', icon: <Forum />, path: '/officer/messages', badgeKey: 'messages' },
     { label: 'Settings', icon: <Settings />, path: '/officer/settings' },
   ]},
 ];
+
+let _alarmCtx = null;
+const playAlarm = (urgent = true) => {
+  try {
+    _alarmCtx = _alarmCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (_alarmCtx.state === 'suspended') _alarmCtx.resume();
+    const ctx = _alarmCtx;
+    const beep = (freq, start, dur) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      const t0 = ctx.currentTime + start;
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(t0); osc.stop(t0 + dur + 0.02);
+    };
+    if (urgent) { beep(880, 0, 0.18); beep(880, 0.25, 0.18); beep(1100, 0.5, 0.28); }
+    else { beep(660, 0, 0.22); beep(520, 0.28, 0.3); }
+  } catch (e) { /* audio not available */ }
+};
 
 const DashboardLayout = () => {
   const { user, logout, isAdmin } = useAuth();
@@ -88,6 +115,8 @@ const DashboardLayout = () => {
   const location = useLocation();
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadOrders, setUnreadOrders] = useState(0);
+  const [unreadIncoming, setUnreadIncoming] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const [snackbar, setSnackbar] = useState(null);
 
   const isSuperAdmin = user?.role === 'super_admin';
@@ -105,7 +134,7 @@ const DashboardLayout = () => {
     menu = officerMenu;
   }
 
-  const badgeCounts = { orders: unreadOrders };
+  const badgeCounts = { orders: unreadOrders, incoming: unreadIncoming, messages: unreadMessages };
 
   useEffect(() => {
     const fetchCounts = async () => {
@@ -119,6 +148,10 @@ const DashboardLayout = () => {
           const r = await ordersAPI.list();
           setUnreadOrders(r.data.unread_count || 0);
         } catch {}
+        try {
+          const ci = await civilianReportsAPI.list({ status: 'pending' });
+          setUnreadIncoming((ci.data.reports || []).length);
+        } catch {}
       }
     };
     fetchCounts();
@@ -130,26 +163,55 @@ const DashboardLayout = () => {
     if (location.pathname === '/officer/orders') {
       ordersAPI.list().then(r => setUnreadOrders(r.data.unread_count || 0)).catch(() => {});
     }
+    if (location.pathname === '/officer/incoming-reports') {
+      civilianReportsAPI.list({ status: 'pending' })
+        .then(r => setUnreadIncoming((r.data.reports || []).length)).catch(() => {});
+    }
+    if (location.pathname === '/officer/messages' || location.pathname === '/admin/messages') {
+      setUnreadMessages(0);
+    }
   }, [location.pathname]);
 
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
+    const joinRooms = () => {
+      if (isAdmin || isSuperAdmin) socket.emit('join_admin_room');
+      if (user?.district_id) socket.emit('join_district', user.district_id);
+      if (user?.id) socket.emit('join_user', user.id);
+    };
+    joinRooms();
+    socket.on('connect', joinRooms);
+    const handleCivilianNew = (data) => {
+      if (isAdmin || isSuperAdmin || isCommander) return; // officer Incoming badge only
+      setUnreadIncoming(c => c + 1);
+      setSnackbar({ severity: data?.severity === 'CRITICAL' ? 'error' : 'info',
+        message: data?.message || 'New incoming report' });
+    };
     const handleNewReport = (data) => {
       if (isSuperAdmin || isCommander) return;
       setUnreadCount(c => c + 1);
+      setUnreadIncoming(c => c + 1);
       setSnackbar({ severity: data.report?.severity === 'P1' ? 'error' : 'warning', message: data.message });
+    };
+    const handleChatMessage = (data) => {
+      if (isSuperAdmin) return;
+      if (data?.user_id && user?.id && data.user_id === user.id) return; // skip own messages
+      const p = window.location.pathname;
+      if (p === '/officer/messages' || p === '/admin/messages') return; // already viewing
+      setUnreadMessages(c => c + 1);
     };
     const handleCriticalAlert = (data) => {
       if (isSuperAdmin) return;
       setUnreadCount(c => c + 1);
+      if (data?.sound !== false) playAlarm(true);
       setSnackbar({ severity: 'error', message: data.message || 'Critical alert' });
     };
     const handleClusterAlert = (data) => {
       if (isSuperAdmin || isCommander) return;
       setUnreadCount(c => c + 1);
-      setSnackbar({ severity: 'warning', message: data.message || 'Crime cluster detected' });
-    };
+      playAlarm(false);
+      setSnackbar({ severity: 'warning', message: data.message || 'Crime cluster detected' });    };
     const handlePendingReview = (data) => {
       if (isSuperAdmin || isCommander) return;
       setUnreadCount(c => c + 1);
@@ -177,7 +239,24 @@ const DashboardLayout = () => {
       if (!data.officer_id || data.officer_id !== user?.id) return;
       setSnackbar({ severity: 'success', message: data.message });
     };
+    const handleAssignmentOverdue = (data) => {
+      // Recurring alarm to the dispatching officer until the case is resolved
+      if (!data.officer_id || data.officer_id !== user?.id) return;
+      setUnreadCount(c => c + 1);
+      playAlarm(true);
+      setSnackbar({ severity: 'error', message: data.message || 'A dispatched case is overdue.' });
+    };
+    const handleAssignmentReminder = (data) => {
+      // Nudge shown to the targeted commander
+      if (!isCommander) return;
+      if (data.commander_id && user?.id && data.commander_id !== user.id) return;
+      playAlarm(false);
+      setSnackbar({ severity: 'warning', message: data.message || 'Reminder: open your assigned case.' });
+    };
     socket.on('new_report', handleNewReport);
+    socket.on('civilian_new_report', handleCivilianNew);
+    socket.on('civilian_critical_alert', handleCivilianNew);
+    socket.on('chat_message', handleChatMessage);
     socket.on('critical_alert', handleCriticalAlert);
     socket.on('cluster_alert', handleClusterAlert);
     socket.on('pending_review_alert', handlePendingReview);
@@ -185,8 +264,14 @@ const DashboardLayout = () => {
     socket.on('order_reply', handleOrderReply);
     socket.on('commander_assignment', handleCommanderAssignment);
     socket.on('commander_completed', handleCommanderCompleted);
+    socket.on('assignment_overdue', handleAssignmentOverdue);
+    socket.on('assignment_reminder', handleAssignmentReminder);
     return () => {
       socket.off('new_report', handleNewReport);
+      socket.off('civilian_new_report', handleCivilianNew);
+      socket.off('civilian_critical_alert', handleCivilianNew);
+      socket.off('chat_message', handleChatMessage);
+      socket.off('connect', joinRooms);
       socket.off('critical_alert', handleCriticalAlert);
       socket.off('cluster_alert', handleClusterAlert);
       socket.off('pending_review_alert', handlePendingReview);
@@ -194,8 +279,10 @@ const DashboardLayout = () => {
       socket.off('order_reply', handleOrderReply);
       socket.off('commander_assignment', handleCommanderAssignment);
       socket.off('commander_completed', handleCommanderCompleted);
+      socket.off('assignment_overdue', handleAssignmentOverdue);
+      socket.off('assignment_reminder', handleAssignmentReminder);
     };
-  }, [isSuperAdmin, isCommander, user]);
+  }, [isAdmin, isSuperAdmin, isCommander, user]);
 
   const initials = user?.full_name?.split(' ').slice(0, 2).map(n => n[0]).join('').toUpperCase() || '?';
 

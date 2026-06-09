@@ -212,8 +212,8 @@ const PublicReportPage = () => {
               style={{ height: '100%', width: '100%' }}
             >
               <TileLayer
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                attribution='&copy; OpenStreetMap'
+                url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png"
+                attribution='&copy; <a href="https://carto.com/">CARTO</a> &copy; OpenStreetMap'
               />
               <LocationPicker
                 position={{ lat: form.latitude, lng: form.longitude }}

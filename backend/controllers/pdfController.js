@@ -144,6 +144,63 @@ async function gatherPrediction(districtId = null) {
  * Generates and streams a full PDF report.
  * Query: ?days=30  (optional, for historical period)
  */
+async function gatherCommanderPerformance(districtId = null, commanderId = null) {
+  const conds = ["u.role = 'commander'"];
+  const params = [];
+  if (districtId) { conds.push('u.district_id = ?'); params.push(districtId); }
+  if (commanderId) { conds.push('u.id = ?'); params.push(commanderId); }
+
+  const [commanders] = await pool.query(
+    `SELECT u.id, u.full_name, u.service_id, u.rank, d.name AS district_name
+     FROM users u LEFT JOIN districts d ON u.district_id = d.id
+     WHERE ${conds.join(' AND ')}
+     ORDER BY d.name, u.full_name`,
+    params
+  );
+  if (commanders.length === 0) return { commanders: [] };
+
+  const ids = commanders.map(c => c.id);
+  const [assignments] = await pool.query(
+    `SELECT ca.commander_id, ca.status, ca.severity_at_dispatch AS severity,
+            ca.response_deadline_minutes, ca.dispatched_at, ca.acknowledged_at, ca.completed_at,
+            cr.report_code,
+            TIMESTAMPDIFF(MINUTE, ca.dispatched_at, ca.acknowledged_at) AS response_min,
+            TIMESTAMPDIFF(MINUTE, ca.dispatched_at, ca.completed_at) AS resolution_min
+     FROM commander_assignments ca
+     LEFT JOIN crime_reports cr ON ca.crime_report_id = cr.id
+     WHERE ca.commander_id IN (?)
+     ORDER BY ca.dispatched_at DESC`,
+    [ids]
+  );
+
+  const byCmd = {};
+  for (const a of assignments) (byCmd[a.commander_id] = byCmd[a.commander_id] || []).push(a);
+  const avg = (arr) => arr.length ? Math.round((arr.reduce((s, x) => s + x, 0) / arr.length) * 10) / 10 : null;
+
+  const list = commanders.map(c => {
+    const a = byCmd[c.id] || [];
+    const handled = a.filter(x => x.status !== 'reassigned');
+    const resolved = a.filter(x => x.status === 'completed');
+    const active = a.filter(x => ['dispatched', 'acknowledged', 'in_progress'].includes(x.status));
+    const respVals = a.filter(x => x.response_min != null).map(x => x.response_min);
+    const resVals = resolved.filter(x => x.resolution_min != null).map(x => x.resolution_min);
+    const overdue = a.filter(x => x.status === 'timed_out' || (x.response_min != null && x.response_min > x.response_deadline_minutes)).length;
+    const onTime = resolved.filter(x => x.response_min == null || x.response_min <= x.response_deadline_minutes).length;
+    return {
+      full_name: c.full_name, service_id: c.service_id, rank: c.rank, district_name: c.district_name,
+      assigned: handled.length, resolved: resolved.length, active: active.length,
+      avg_response_min: avg(respVals), avg_resolution_min: avg(resVals),
+      overdue, on_time_rate: resolved.length ? Math.round((onTime / resolved.length) * 100) : null,
+      cases: handled.map(x => ({
+        report_code: x.report_code, severity: x.severity, status: x.status,
+        response_min: x.response_min, resolution_min: x.resolution_min,
+        on_time: x.response_min == null ? null : x.response_min <= x.response_deadline_minutes,
+      })),
+    };
+  });
+  return { commanders: list };
+}
+
 const exportReportPDF = async (req, res) => {
   try {
     const days = parseInt(req.query.days || 30);
@@ -155,17 +212,22 @@ const exportReportPDF = async (req, res) => {
       sections = ['immediate', 'historical', 'prediction'];
     } else {
       sections = sectionParam.split(',').map(s => s.trim())
-        .filter(s => ['immediate', 'historical', 'prediction'].includes(s));
+        .filter(s => ['immediate', 'historical', 'prediction', 'commander_performance'].includes(s));
       if (sections.length === 0) sections = ['immediate', 'historical', 'prediction'];
     }
 
-    // Officers can only export their own district. Admins see everything.
-    const districtId = req.user.role === 'officer' ? req.user.district_id : null;
+    // Scope: officers are locked to their district; admins may filter by district.
+    let districtId = null;
+    if (req.user.role === 'officer') districtId = req.user.district_id;
+    else if (req.query.district) districtId = parseInt(req.query.district);
+    const commanderId = req.query.commander ? parseInt(req.query.commander) : null;
 
-    let scopeLabel = 'All Districts';
+    let scopeLabel;
     if (districtId) {
       const [dRows] = await pool.query('SELECT name FROM districts WHERE id = ?', [districtId]);
       scopeLabel = dRows.length > 0 ? `${dRows[0].name} District` : 'Your District';
+    } else {
+      scopeLabel = 'Operations Command';
     }
 
     // Only gather what's needed
@@ -173,9 +235,11 @@ const exportReportPDF = async (req, res) => {
       immediate: sections.includes('immediate') ? gatherImmediate(districtId) : Promise.resolve(null),
       historical: sections.includes('historical') ? gatherHistorical(days, districtId) : Promise.resolve(null),
       prediction: sections.includes('prediction') ? gatherPrediction(districtId) : Promise.resolve(null),
+      commander_performance: sections.includes('commander_performance')
+        ? gatherCommanderPerformance(districtId, commanderId) : Promise.resolve(null),
     };
-    const [immediate, historical, prediction] = await Promise.all([
-      tasks.immediate, tasks.historical, tasks.prediction,
+    const [immediate, historical, prediction, commander_performance] = await Promise.all([
+      tasks.immediate, tasks.historical, tasks.prediction, tasks.commander_performance,
     ]);
 
     const data = {
@@ -185,6 +249,7 @@ const exportReportPDF = async (req, res) => {
       immediate,
       historical,
       prediction,
+      commander_performance,
     };
 
     // Log the export action

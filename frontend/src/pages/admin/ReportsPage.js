@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { analyticsAPI, reportsAPI } from '../../services/api';
+import { analyticsAPI, reportsAPI, commanderAPI } from '../../services/api';
 import {
   Box, Card, Typography, Tabs, Tab, Chip, Grid, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, Button, ButtonGroup, Select, MenuItem, FormControl,
@@ -11,11 +11,15 @@ import {
   Description, Timeline, Psychology, Refresh, Download, FilterList,
   Warning, CheckCircle, Schedule, TrendingUp, TrendingDown, ArrowUpward,
   ArrowDownward, LocationOn, AccessTime, Edit, PlayArrow, RadioButtonChecked,
+  Visibility, PhotoCamera, Place,
 } from '@mui/icons-material';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer,
   LineChart, Line, PieChart, Pie, Cell, Legend,
 } from 'recharts';
+
+const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+const UPLOAD_BASE = API_URL.replace('/api', '');
 
 const severityColors = {
   P1: { bg: '#FEF2F2', color: '#991B1B' },
@@ -24,16 +28,45 @@ const severityColors = {
   P4: { bg: '#F0FDF4', color: '#166534' },
 };
 
-const statusColors = {
-  open: { bg: '#FEF2F2', color: '#991B1B' },
-  dispatched: { bg: '#FFF7ED', color: '#9A3412' },
-  in_progress: { bg: '#EFF6FF', color: '#1E40AF' },
-  pending_review: { bg: '#FEF9C3', color: '#854D0E' },
-  resolved: { bg: '#F0FDF4', color: '#166534' },
-  closed: { bg: '#F1F5F9', color: '#475569' },
-};
-
 const statusLabel = (s) => s === 'pending_review' ? 'Pending review' : s.replace('_', ' ');
+
+// Lifecycle view: friendly labels + colors that auto-track the case stage.
+const lifecycleMap = {
+  open: 'pending', dispatched: 'pending',
+  in_progress: 'investigating',
+  pending_review: 'pending_review',
+  resolved: 'resolved', closed: 'closed',
+  disputed: 'disputed', rejected: 'rejected',
+};
+const lifecycleColors = {
+  pending: { bg: '#FFF7ED', color: '#9A3412', label: 'Pending' },
+  investigating: { bg: '#EFF6FF', color: '#1E40AF', label: 'Investigating' },
+  pending_review: { bg: '#FEF9C3', color: '#854D0E', label: 'Pending review' },
+  resolved: { bg: '#F0FDF4', color: '#166534', label: 'Resolved' },
+  closed: { bg: '#F1F5F9', color: '#475569', label: 'Closed' },
+  disputed: { bg: '#FEF3C7', color: '#92400E', label: 'Disputed' },
+  rejected: { bg: '#FEE2E2', color: '#991B1B', label: 'Rejected' },
+};
+const lifecycle = (s) => lifecycleColors[lifecycleMap[s]] || { bg: '#F1F5F9', color: '#475569', label: statusLabel(s) };
+
+const ACTION_LABELS = {
+  report_filed: 'Report filed',
+  dispatched: 'Dispatched to commander',
+  reassigned_to_commander: 'Reassigned to commander',
+  referred_back: 'Referred back',
+  investigation_started: 'Investigation started',
+  case_resolved: 'Case resolved',
+  resolved: 'Resolved',
+  disputed: 'Disputed',
+  closed: 'Closed',
+};
+const actionLabel = (a) => ACTION_LABELS[a] || (a || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+const ACTION_COLORS = {
+  report_filed: '#64748B', dispatched: '#1E3A8A', reassigned_to_commander: '#9333EA',
+  referred_back: '#B45309', investigation_started: '#2563EB', case_resolved: '#16A34A',
+  resolved: '#16A34A', disputed: '#DC2626', closed: '#475569',
+};
+const actionColor = (a) => ACTION_COLORS[a] || '#1E3A8A';
 
 const CHART_COLORS = ['#2563EB', '#DC2626', '#D97706', '#16A34A', '#7C3AED', '#0891B2', '#DB2777', '#65A30D'];
 
@@ -42,6 +75,7 @@ const ReportsPage = () => {
   const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(true);
   const [immediate, setImmediate] = useState(null);
+  const [allReports, setAllReports] = useState([]);
   const [historical, setHistorical] = useState(null);
   const [prediction, setPrediction] = useState(null);
   const [period, setPeriod] = useState(30);
@@ -49,6 +83,23 @@ const ReportsPage = () => {
 
   // Status update dialog state
   const [statusDialog, setStatusDialog] = useState({ open: false, report: null });
+  const [viewDialog, setViewDialog] = useState({ open: false, report: null });
+  const [caseHistory, setCaseHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const openView = async (report) => {
+    setViewDialog({ open: true, report });
+    setCaseHistory([]);
+    setHistoryLoading(true);
+    try {
+      const res = await commanderAPI.caseHistory(report.id);
+      setCaseHistory(res.data.history || []);
+    } catch {
+      setCaseHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
   const [newStatus, setNewStatus] = useState('in_progress');
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -114,13 +165,15 @@ const ReportsPage = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [iRes, hRes, pRes] = await Promise.all([
+      const [iRes, hRes, pRes, allRes] = await Promise.all([
         analyticsAPI.immediate(),
         analyticsAPI.historical(period),
         isAdmin ? analyticsAPI.prediction() : Promise.resolve({ data: null }),
+        reportsAPI.list(),
       ]);
       setImmediate(iRes.data);
       setHistorical(hRes.data);
+      setAllReports(allRes.data.reports || []);
       if (pRes.data) setPrediction(pRes.data);
     } catch (err) {
       console.error(err);
@@ -224,8 +277,8 @@ const ReportsPage = () => {
 
           <Card>
             <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-              <Typography sx={{ fontSize: 14, fontWeight: 500 }}>Active reports</Typography>
-              <Typography variant="caption" color="text.secondary">Open · dispatched · in progress</Typography>
+              <Typography sx={{ fontSize: 14, fontWeight: 500 }}>All reports</Typography>
+              <Typography variant="caption" color="text.secondary">Full lifecycle · pending → investigating → resolved</Typography>
             </Box>
             <TableContainer>
               <Table size="small">
@@ -242,9 +295,14 @@ const ReportsPage = () => {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {immediate.active_reports.map(r => (
+                  {allReports.map(r => (
                     <TableRow key={r.id} sx={{ '&:hover': { bgcolor: 'action.hover' } }}>
-                      <TableCell className="mono" sx={{ fontSize: 11 }}>{r.report_code}</TableCell>
+                      <TableCell className="mono" sx={{ fontSize: 11 }}>
+                        {r.report_code}
+                        {r.source_code && (
+                          <Typography component="div" sx={{ fontSize: 9, color: 'text.secondary' }}>{r.source_code}</Typography>
+                        )}
+                      </TableCell>
                       <TableCell><Chip label={r.severity} size="small" sx={{
                         bgcolor: severityColors[r.severity].bg,
                         color: severityColors[r.severity].color,
@@ -253,24 +311,22 @@ const ReportsPage = () => {
                       <TableCell sx={{ fontSize: 12 }}>{r.crime_type_name}</TableCell>
                       <TableCell sx={{ fontSize: 12 }}>{r.district_name}</TableCell>
                       <TableCell sx={{ fontSize: 12 }}>{r.reported_by_name}</TableCell>
-                      <TableCell><Chip label={statusLabel(r.status)} size="small" sx={{
-                        bgcolor: statusColors[r.status]?.bg, color: statusColors[r.status]?.color,
+                      <TableCell><Chip label={lifecycle(r.status).label} size="small" sx={{
+                        bgcolor: lifecycle(r.status).bg, color: lifecycle(r.status).color,
                         fontSize: 9, height: 18, fontWeight: 500,
                       }} /></TableCell>
                       <TableCell sx={{ fontSize: 11, color: 'text.secondary' }}>{timeAgo(r.occurred_at)}</TableCell>
                       <TableCell align="right">
-                        {r.status !== 'resolved' && r.status !== 'closed' && (
-                          <Tooltip title="Update status">
-                            <IconButton size="small" onClick={() => openStatusDialog(r)}>
-                              <Edit sx={{ fontSize: 15 }} />
-                            </IconButton>
-                          </Tooltip>
-                        )}
+                        <Tooltip title="View details">
+                          <IconButton size="small" onClick={() => openView(r)}>
+                            <Visibility sx={{ fontSize: 16 }} />
+                          </IconButton>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                   ))}
-                  {immediate.active_reports.length === 0 && (
-                    <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>No active reports.</TableCell></TableRow>
+                  {allReports.length === 0 && (
+                    <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>No reports yet.</TableCell></TableRow>
                   )}
                 </TableBody>
               </Table>
@@ -568,6 +624,121 @@ const ReportsPage = () => {
                 : 'Update status'}
           </Button>
         </DialogActions>
+      </Dialog>
+
+      {/* VIEW DETAILS DIALOG */}
+      <Dialog open={viewDialog.open} onClose={() => setViewDialog({ open: false, report: null })} maxWidth="sm" fullWidth>
+        {viewDialog.report && (
+          <>
+            <DialogTitle sx={{ pb: 1 }}>
+              <Typography variant="h6" sx={{ fontWeight: 600 }} className="mono">{viewDialog.report.report_code}</Typography>
+              {viewDialog.report.source_code && (
+                <Typography variant="caption" color="text.secondary">{viewDialog.report.source_code}</Typography>
+              )}
+              <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap' }}>
+                <Chip label={viewDialog.report.severity} size="small" sx={{
+                  bgcolor: (severityColors[viewDialog.report.severity] || {}).bg,
+                  color: (severityColors[viewDialog.report.severity] || {}).color,
+                  fontWeight: 600, fontSize: 11,
+                }} />
+                <Chip label={lifecycle(viewDialog.report.status).label} size="small" sx={{
+                  bgcolor: lifecycle(viewDialog.report.status).bg,
+                  color: lifecycle(viewDialog.report.status).color,
+                  fontWeight: 500, fontSize: 11,
+                }} />
+                {viewDialog.report.source && (
+                  <Chip label={viewDialog.report.source === 'civilian' ? 'Civilian' : 'Officer'}
+                    size="small" variant="outlined" sx={{ fontSize: 11 }} />
+                )}
+              </Box>
+            </DialogTitle>
+            <DialogContent dividers>
+              <Grid container spacing={2}>
+                {[
+                  ['Crime type', viewDialog.report.crime_type_name],
+                  ['District', viewDialog.report.district_name],
+                  ['Sector', viewDialog.report.sector],
+                  ['Reported by', viewDialog.report.reported_by_name],
+                  ['Occurred at', viewDialog.report.occurred_at ? new Date(viewDialog.report.occurred_at).toLocaleString('en-GB') : '—'],
+                  ['Coordinates', (viewDialog.report.latitude && viewDialog.report.longitude)
+                    ? `${Number(viewDialog.report.latitude).toFixed(5)}, ${Number(viewDialog.report.longitude).toFixed(5)}` : '—'],
+                ].map(([label, value]) => (
+                  <Grid item xs={6} key={label}>
+                    <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary' }}>{label}</Typography>
+                    <Typography sx={{ fontSize: 13, fontWeight: 500 }}>{value || '—'}</Typography>
+                  </Grid>
+                ))}
+              </Grid>
+
+              <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mt: 2, mb: 0.5 }}>Description</Typography>
+              <Typography sx={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{viewDialog.report.description || '—'}</Typography>
+
+              {viewDialog.report.photo_path && (
+                <Box sx={{ mt: 2 }}>
+                  <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>
+                    <PhotoCamera sx={{ fontSize: 13, verticalAlign: 'middle', mr: 0.5 }} />Evidence photo
+                  </Typography>
+                  <img src={`${UPLOAD_BASE}${viewDialog.report.photo_path}`} alt="evidence"
+                    style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                </Box>
+              )}
+
+              {/* Lifecycle timeline */}
+              <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mt: 2, mb: 1 }}>
+                Case lifecycle
+              </Typography>
+              {historyLoading ? (
+                <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}><CircularProgress size={20} /></Box>
+              ) : (() => {
+                const events = [
+                  { action_type: 'report_filed', actor_full_name: viewDialog.report.reported_by_name,
+                    actor_role: 'officer', created_at: viewDialog.report.occurred_at, comment: null },
+                  ...caseHistory,
+                ];
+                return (
+                  <Box sx={{ position: 'relative', pl: 2 }}>
+                    {events.map((h, i) => (
+                      <Box key={i} sx={{ position: 'relative', pb: i === events.length - 1 ? 0 : 2 }}>
+                        {i !== events.length - 1 && (
+                          <Box sx={{ position: 'absolute', left: -11, top: 14, bottom: 0, width: '2px', bgcolor: 'divider' }} />
+                        )}
+                        <Box sx={{ position: 'absolute', left: -15, top: 3, width: 10, height: 10, borderRadius: '50%',
+                          bgcolor: actionColor(h.action_type), border: '2px solid', borderColor: 'background.paper' }} />
+                        <Typography sx={{ fontSize: 13, fontWeight: 600, color: actionColor(h.action_type) }}>
+                          {actionLabel(h.action_type)}
+                          {h.from_status && h.to_status && (
+                            <Typography component="span" sx={{ fontSize: 11, fontWeight: 400, color: 'text.secondary', ml: 1 }}>
+                              ({h.from_status} → {h.to_status})
+                            </Typography>
+                          )}
+                        </Typography>
+                        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+                          {h.actor_full_name || 'System'}{h.actor_role ? ` · ${h.actor_role}` : ''}
+                          {h.created_at ? ` · ${new Date(h.created_at).toLocaleString('en-GB')}` : ''}
+                        </Typography>
+                        {h.comment && (
+                          <Typography sx={{ fontSize: 12, mt: 0.3, fontStyle: 'italic', color: 'text.secondary' }}>
+                            "{h.comment}"
+                          </Typography>
+                        )}
+                      </Box>
+                    ))}
+                  </Box>
+                );
+              })()}
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2 }}>
+              {(viewDialog.report.latitude && viewDialog.report.longitude) && (
+                <Button size="small" startIcon={<Place />}
+                  onClick={() => window.open(`https://www.openstreetmap.org/?mlat=${viewDialog.report.latitude}&mlon=${viewDialog.report.longitude}#map=17/${viewDialog.report.latitude}/${viewDialog.report.longitude}`, '_blank')}>
+                  Open in map
+                </Button>
+              )}
+              <Box sx={{ flex: 1 }} />
+              <Button onClick={() => setViewDialog({ open: false, report: null })}>Close</Button>
+            </DialogActions>
+          </>
+        )}
       </Dialog>
     </Box>
   );
