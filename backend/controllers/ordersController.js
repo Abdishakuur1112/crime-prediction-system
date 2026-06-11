@@ -1,4 +1,5 @@
 const { pool } = require('../config/database');
+const { logActivity } = require('../middleware/activityLogger');
 
 /**
  * Resolve which officer IDs receive a given target spec.
@@ -103,6 +104,13 @@ const sendOrder = async (req, res) => {
       message: `Order sent to ${recipients.length} officer${recipients.length > 1 ? 's' : ''}.`,
       order_id: orderId,
       recipient_count: recipients.length,
+    });
+
+    await logActivity({
+      req, actionType: 'order_sent', status: 'success',
+      description: `${req.user.full_name} sent ${priority} order "${subject.trim()}" to ${recipients.length} officer(s)`,
+      targetType: 'order', targetId: orderId, targetLabel: subject.trim(),
+      details: { priority, target: targetSpec, recipients: recipients.length },
     });
   } catch (error) {
     console.error('Send order error:', error);

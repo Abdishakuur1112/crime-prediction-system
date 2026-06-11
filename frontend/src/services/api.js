@@ -57,6 +57,8 @@ export const reportsAPI = {
     api.put(`/reports/${id}/status`, { status, resolution_notes }),
   getCrimeTypes: () => api.get('/reports/meta/types'),
   getDistricts: () => api.get('/reports/meta/districts'),
+  evidence: (id) => api.get(`/reports/${id}/evidence`),
+  evidenceArchive: () => api.get('/reports/evidence-archive'),
 };
 
 // ===== PREDICTIONS / ANALYTICS =====
@@ -123,6 +125,7 @@ export const civilianReportsAPI = {
   reject: (id, reason) => api.post(`/civilian-reports/${id}/reject`, { reason }),
   resolve: (id, notes) => api.post(`/civilian-reports/${id}/resolve`, { notes }),
   getPII: (id) => api.get(`/civilian-reports/${id}/pii`),
+  evidence: (id) => api.get(`/civilian-reports/${id}/evidence`),
 };
 
 // ===== COMMANDER =====

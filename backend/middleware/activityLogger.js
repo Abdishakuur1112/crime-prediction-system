@@ -23,11 +23,19 @@ async function logActivity({
   targetLabel = null,
   details = null,
   status = 'success',
+  actorId,
+  actorName,
+  actorRole,
 }) {
   try {
     const user = req?.user || {};
     const ip = req?.ip || req?.connection?.remoteAddress || null;
     const userAgent = req?.headers?.['user-agent'] || null;
+
+    // actor* args override req.user (used for unauthenticated events, e.g. civilian)
+    const uId = actorId !== undefined ? actorId : (user.id || null);
+    const uName = actorName !== undefined ? actorName : (user.full_name || null);
+    const uRole = actorRole !== undefined ? actorRole : (user.role || null);
 
     await pool.query(
       `INSERT INTO activity_logs (
@@ -37,9 +45,9 @@ async function logActivity({
         details, ip_address, user_agent, status
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        user.id || null,
-        user.full_name || null,
-        user.role || null,
+        uId,
+        uName,
+        uRole,
         actionType,
         description,
         targetType,

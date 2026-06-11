@@ -2,13 +2,16 @@ import React, { useState, useEffect } from 'react';
 import {
   Box, Card, Typography, Button, Switch, FormControlLabel, Chip, Dialog,
   DialogTitle, DialogContent, DialogActions, TextField, Alert, CircularProgress,
-  Grid,
+  Grid, IconButton,
 } from '@mui/material';
 import {
   CheckCircle, Timer, LocationOn, Star, Search, Done, HourglassEmpty,
 } from '@mui/icons-material';
 import api from '../../services/api';
 import { getSocket } from '../../services/socket';
+
+const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+const UPLOAD_BASE = API_URL.replace('/api', '');
 
 const SPF_NAVY = '#1B3A6B';
 const SPF_GOLD = '#C9A961';
@@ -72,6 +75,73 @@ const CommanderDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
   const [completeDialog, setCompleteDialog] = useState({ open: false, assignment: null, notes: '' });
+  const [uploadingId, setUploadingId] = useState(null);
+  const [evidenceDialog, setEvidenceDialog] = useState({ open: false, assignment: null, files: [] });
+  const [existingEvidence, setExistingEvidence] = useState([]);
+
+  const classifyKind = (f) => {
+    const m = f.type || '';
+    if (m.startsWith('image/')) return 'image';
+    if (m.startsWith('video/')) return 'video';
+    if (m.startsWith('audio/')) return 'audio';
+    return 'document';
+  };
+
+  const addEvidenceFiles = (fileList) => {
+    const incoming = Array.from(fileList || []);
+    setEvidenceDialog(prev => {
+      const next = [...prev.files];
+      for (const f of incoming) {
+        if (next.length >= 6) break;
+        if (f.size > 25 * 1024 * 1024) continue;
+        const kind = classifyKind(f);
+        next.push({ file: f, kind, preview: (kind === 'image' || kind === 'video') ? URL.createObjectURL(f) : null });
+      }
+      return { ...prev, files: next };
+    });
+  };
+
+  const openEvidenceDialog = async (assignment) => {
+    setEvidenceDialog({ open: true, assignment, files: [] });
+    setExistingEvidence([]);
+    try {
+      const res = await api.get(`/reports/${assignment.crime_report_id}/evidence`);
+      setExistingEvidence(res.data.evidence || []);
+    } catch {
+      setExistingEvidence([]);
+    }
+  };
+
+  const handleRemoveExisting = async (evidenceId) => {
+    const assignment = evidenceDialog.assignment;
+    if (!assignment) return;
+    try {
+      await api.delete(`/commander/cases/${assignment.crime_report_id}/evidence/${evidenceId}`);
+      setExistingEvidence(prev => prev.filter(ev => ev.id !== evidenceId));
+      setFeedback({ severity: 'success', text: 'Evidence removed.' });
+    } catch (err) {
+      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed to remove evidence.' });
+    }
+  };
+
+  const handleEvidenceUpload = async () => {
+    const { assignment, files } = evidenceDialog;
+    if (!assignment || files.length === 0) return;
+    setUploadingId(assignment.id);
+    try {
+      const fd = new FormData();
+      files.forEach(ev => fd.append('evidence', ev.file));
+      const res = await api.post(`/commander/cases/${assignment.crime_report_id}/evidence`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      setFeedback({ severity: 'success', text: res.data.message || 'Evidence uploaded. Officer notified.' });
+      setEvidenceDialog({ open: false, assignment: null, files: [] });
+    } catch (err) {
+      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Upload failed.' });
+    } finally {
+      setUploadingId(null);
+    }
+  };
 
   const fetchAll = async () => {
     setLoading(true);
@@ -265,11 +335,17 @@ const CommanderDashboard = () => {
                       Start Investigation
                     </Button>
                   )}
+                  {a.status === 'in_progress' && (
+                    <Button variant="outlined" size="small"
+                      onClick={() => openEvidenceDialog(a)}>
+                      📎 Add evidence
+                    </Button>
+                  )}
                   {(a.status === 'acknowledged' || a.status === 'in_progress') && (
                     <Button variant="contained" size="small" startIcon={<Done />}
                       onClick={() => setCompleteDialog({ open: true, assignment: a, notes: '' })}
                       sx={{ bgcolor: '#16A34A' }}>
-                      Mark Resolved
+                      Submit report
                     </Button>
                   )}
                 </Box>
@@ -303,24 +379,121 @@ const CommanderDashboard = () => {
       )}
 
       <Dialog open={completeDialog.open} onClose={() => setCompleteDialog({ open: false, assignment: null, notes: '' })} maxWidth="sm" fullWidth>
-        <DialogTitle>Mark Case Resolved</DialogTitle>
+        <DialogTitle>Submit Investigation Report</DialogTitle>
         <DialogContent>
           <Typography sx={{ mb: 2 }}>
-            Marking <strong>{completeDialog.assignment?.report_code}</strong> as resolved.
-            Civilian will be notified automatically and asked for feedback (satisfied/dispute).
+            Submitting your report for <strong>{completeDialog.assignment?.report_code}</strong> to the dispatching officer.
+            The officer will review it (with your evidence) and close the case — the civilian is notified at closure.
           </Typography>
           <TextField
-            label="Resolution Notes *" fullWidth multiline rows={4} autoFocus
+            label="Investigation Report *" fullWidth multiline rows={4} autoFocus
             value={completeDialog.notes}
             onChange={(e) => setCompleteDialog({ ...completeDialog, notes: e.target.value })}
-            placeholder="What was done, outcome, any actions taken..."
-            helperText="This will be visible in the case audit trail."
+            placeholder="Findings, what was done, outcome, any actions taken..."
+            helperText="This will be visible to the officer and in the case audit trail."
           />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCompleteDialog({ open: false, assignment: null, notes: '' })}>Cancel</Button>
           <Button variant="contained" onClick={handleComplete} sx={{ bgcolor: '#16A34A' }}>
-            Resolve & Notify Civilian
+            Submit to Officer
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* === Add Evidence Dialog (preview before upload) === */}
+      <Dialog open={evidenceDialog.open}
+        onClose={() => uploadingId === null && setEvidenceDialog({ open: false, assignment: null, files: [] })}
+        maxWidth="sm" fullWidth>
+        <DialogTitle>
+          📎 Add Evidence — {evidenceDialog.assignment?.report_code}
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary', mb: 2 }}>
+            Photos, video, audio, or documents from the field. Max 6 files, 25MB each.
+            The dispatching officer is notified on upload.
+          </Typography>
+
+          {existingEvidence.length > 0 && (
+            <Box sx={{ mb: 2 }}>
+              <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mb: 0.8 }}>
+                Previously uploaded ({existingEvidence.length})
+              </Typography>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                {existingEvidence.map(ev => (
+                  <Box key={ev.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.8, px: 1, py: 0.5, border: '1px solid rgba(0,0,0,0.12)', borderRadius: 1, maxWidth: 240 }}>
+                    {ev.file_type === 'image' ? (
+                      <img src={`${UPLOAD_BASE}${ev.file_path}`} alt=""
+                        style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 4 }} />
+                    ) : (
+                      <span style={{ fontSize: 18 }}>{ev.file_type === 'video' ? '🎬' : ev.file_type === 'audio' ? '🎵' : '📄'}</span>
+                    )}
+                    <Typography sx={{ fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {ev.original_name || ev.file_type}
+                    </Typography>
+                    <IconButton size="small" sx={{ p: 0.2, ml: 'auto' }} title="Remove"
+                      disabled={uploadingId !== null}
+                      onClick={() => handleRemoveExisting(ev.id)}>
+                      ×
+                    </IconButton>
+                  </Box>
+                ))}
+              </Box>
+            </Box>
+          )}
+
+          <Button variant="outlined" component="label" fullWidth sx={{ mb: 2, py: 1.2 }}
+            disabled={evidenceDialog.files.length >= 6}>
+            Choose files ({evidenceDialog.files.length}/6)
+            <input type="file" hidden multiple
+              accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/ogg,audio/mp4,application/pdf,.doc,.docx"
+              onChange={(e) => { addEvidenceFiles(e.target.files); e.target.value = ''; }} />
+          </Button>
+
+          {evidenceDialog.files.length === 0 ? (
+            <Box sx={{ textAlign: 'center', py: 3, color: 'text.secondary', border: '1px dashed rgba(0,0,0,0.2)', borderRadius: 1 }}>
+              <Typography sx={{ fontSize: 13 }}>No files selected yet.</Typography>
+            </Box>
+          ) : (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.2 }}>
+              {evidenceDialog.files.map((ev, idx) => (
+                <Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 1, border: '1px solid rgba(0,0,0,0.12)', borderRadius: 1 }}>
+                  {ev.kind === 'image' && ev.preview && (
+                    <img src={ev.preview} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 6 }} />
+                  )}
+                  {ev.kind === 'video' && ev.preview && (
+                    <video src={ev.preview} muted style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 6, background: '#000' }} />
+                  )}
+                  {(ev.kind === 'audio' || ev.kind === 'document') && (
+                    <Box sx={{ width: 64, height: 64, borderRadius: 1.5, bgcolor: 'action.hover', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26 }}>
+                      {ev.kind === 'audio' ? '🎵' : '📄'}
+                    </Box>
+                  )}
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {ev.file.name}
+                    </Typography>
+                    <Typography sx={{ fontSize: 11, color: 'text.secondary', textTransform: 'uppercase' }}>
+                      {ev.kind} · {(ev.file.size / 1024 / 1024).toFixed(1)} MB
+                    </Typography>
+                  </Box>
+                  <Button size="small" color="error" disabled={uploadingId !== null}
+                    onClick={() => setEvidenceDialog(prev => ({ ...prev, files: prev.files.filter((_, i) => i !== idx) }))}>
+                    Remove
+                  </Button>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button disabled={uploadingId !== null}
+            onClick={() => setEvidenceDialog({ open: false, assignment: null, files: [] })}>
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={handleEvidenceUpload}
+            disabled={evidenceDialog.files.length === 0 || uploadingId !== null}>
+            {uploadingId !== null ? 'Uploading…' : `Upload ${evidenceDialog.files.length || ''} file${evidenceDialog.files.length === 1 ? '' : 's'}`}
           </Button>
         </DialogActions>
       </Dialog>

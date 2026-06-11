@@ -6,7 +6,7 @@ import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import {
   Box, Card, Typography, TextField, Button, Grid, Alert, CircularProgress,
-  Chip, Divider, MenuItem,
+  Chip, Divider, MenuItem, IconButton,
 } from '@mui/material';
 import {
   AddCircle, Save, ArrowBack, LocationOn, Warning,

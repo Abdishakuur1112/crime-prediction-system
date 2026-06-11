@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { analyticsAPI, reportsAPI, commanderAPI } from '../../services/api';
+import { analyticsAPI, reportsAPI, commanderAPI, civilianReportsAPI } from '../../services/api';
 import {
   Box, Card, Typography, Tabs, Tab, Chip, Grid, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, Button, ButtonGroup, Select, MenuItem, FormControl,
@@ -43,7 +43,7 @@ const lifecycleColors = {
   investigating: { bg: '#EFF6FF', color: '#1E40AF', label: 'Investigating' },
   pending_review: { bg: '#FEF9C3', color: '#854D0E', label: 'Pending review' },
   resolved: { bg: '#F0FDF4', color: '#166534', label: 'Resolved' },
-  closed: { bg: '#F1F5F9', color: '#475569', label: 'Closed' },
+  closed: { bg: '#F1F5F9', color: '#475569', label: 'Transferred' },
   disputed: { bg: '#FEF3C7', color: '#92400E', label: 'Disputed' },
   rejected: { bg: '#FEE2E2', color: '#991B1B', label: 'Rejected' },
 };
@@ -56,14 +56,20 @@ const ACTION_LABELS = {
   referred_back: 'Referred back',
   investigation_started: 'Investigation started',
   case_resolved: 'Case resolved',
+  report_submitted: 'Report submitted for review',
+  officer_closed: 'Transferred by officer',
+  officer_resolved: 'Resolved by officer',
+  evidence_added: 'Evidence added',
   resolved: 'Resolved',
   disputed: 'Disputed',
-  closed: 'Closed',
+  closed: 'Transferred',
 };
 const actionLabel = (a) => ACTION_LABELS[a] || (a || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const ACTION_COLORS = {
   report_filed: '#64748B', dispatched: '#1E3A8A', reassigned_to_commander: '#9333EA',
   referred_back: '#B45309', investigation_started: '#2563EB', case_resolved: '#16A34A',
+  report_submitted: '#0E7490', evidence_added: '#6B21A8',
+  officer_closed: '#374151', officer_resolved: '#16A34A',
   resolved: '#16A34A', disputed: '#DC2626', closed: '#475569',
 };
 const actionColor = (a) => ACTION_COLORS[a] || '#1E3A8A';
@@ -86,10 +92,12 @@ const ReportsPage = () => {
   const [viewDialog, setViewDialog] = useState({ open: false, report: null });
   const [caseHistory, setCaseHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [evidenceList, setEvidenceList] = useState([]);
 
   const openView = async (report) => {
     setViewDialog({ open: true, report });
     setCaseHistory([]);
+    setEvidenceList([]);
     setHistoryLoading(true);
     try {
       const res = await commanderAPI.caseHistory(report.id);
@@ -98,6 +106,12 @@ const ReportsPage = () => {
       setCaseHistory([]);
     } finally {
       setHistoryLoading(false);
+    }
+    try {
+      const ev = await reportsAPI.evidence(report.id);
+      setEvidenceList(ev.data.evidence || []);
+    } catch {
+      setEvidenceList([]);
     }
   };
   const [newStatus, setNewStatus] = useState('in_progress');
@@ -182,7 +196,15 @@ const ReportsPage = () => {
     }
   };
 
+  const [rejectedCivilian, setRejectedCivilian] = useState([]);
+
   useEffect(() => { fetchData(); }, [period]);
+
+  useEffect(() => {
+    civilianReportsAPI.list({ status: 'rejected' })
+      .then(r => setRejectedCivilian(r.data.reports || []))
+      .catch(() => setRejectedCivilian([]));
+  }, []);
 
   const timeAgo = (date) => {
     const diff = (Date.now() - new Date(date)) / 1000;
@@ -331,6 +353,51 @@ const ReportsPage = () => {
                 </TableBody>
               </Table>
             </TableContainer>
+          </Card>
+
+          {/* Rejected civilian reports */}
+          <Card sx={{ mt: 2 }}>
+            <Box sx={{ p: 2, borderBottom: '1px solid rgba(0,0,0,0.08)' }}>
+              <Typography sx={{ fontSize: 14, fontWeight: 500 }}>Rejected civilian reports</Typography>
+              <Typography variant="caption" color="text.secondary">
+                Civilian submissions reviewed and rejected ({rejectedCivilian.length})
+              </Typography>
+            </Box>
+            {rejectedCivilian.length === 0 ? (
+              <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary' }}>
+                <Typography sx={{ fontSize: 13 }}>No rejected reports.</Typography>
+              </Box>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>CODE</TableCell>
+                      <TableCell>TYPE</TableCell>
+                      <TableCell>SEVERITY</TableCell>
+                      <TableCell>DISTRICT</TableCell>
+                      <TableCell>DATE</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {rejectedCivilian.map(r => (
+                      <TableRow key={r.id} hover>
+                        <TableCell className="mono" sx={{ fontSize: 11 }}>{r.submission_code}</TableCell>
+                        <TableCell sx={{ fontSize: 12 }}>{r.crime_type}</TableCell>
+                        <TableCell>
+                          <Chip label={r.severity} size="small"
+                            sx={{ bgcolor: '#F1F5F9', color: '#475569', fontWeight: 600, fontSize: 10 }} />
+                        </TableCell>
+                        <TableCell sx={{ fontSize: 12 }}>{r.district_name || '—'}</TableCell>
+                        <TableCell sx={{ fontSize: 11, color: 'text.secondary' }}>
+                          {r.created_at ? new Date(r.created_at).toLocaleString('en-GB') : '—'}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
           </Card>
         </Box>
       )}
@@ -673,13 +740,42 @@ const ReportsPage = () => {
               <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mt: 2, mb: 0.5 }}>Description</Typography>
               <Typography sx={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{viewDialog.report.description || '—'}</Typography>
 
-              {viewDialog.report.photo_path && (
+              {(evidenceList.length > 0 || viewDialog.report.photo_path) && (
                 <Box sx={{ mt: 2 }}>
                   <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>
-                    <PhotoCamera sx={{ fontSize: 13, verticalAlign: 'middle', mr: 0.5 }} />Evidence photo
+                    <PhotoCamera sx={{ fontSize: 13, verticalAlign: 'middle', mr: 0.5 }} />
+                    Evidence ({evidenceList.length || 1})
                   </Typography>
-                  <img src={`${UPLOAD_BASE}${viewDialog.report.photo_path}`} alt="evidence"
-                    style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                  {evidenceList.length === 0 && viewDialog.report.photo_path && (
+                    <img src={`${UPLOAD_BASE}${viewDialog.report.photo_path}`} alt="evidence"
+                      style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                  )}
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                    {evidenceList.map(ev => (
+                      <Box key={ev.id}>
+                        {ev.file_type === 'image' && (
+                          <img src={`${UPLOAD_BASE}${ev.file_path}`} alt={ev.original_name || 'evidence'}
+                            style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                        )}
+                        {ev.file_type === 'video' && (
+                          <video src={`${UPLOAD_BASE}${ev.file_path}`} controls
+                            style={{ width: '100%', maxHeight: 320, borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                        )}
+                        {ev.file_type === 'audio' && (
+                          <audio src={`${UPLOAD_BASE}${ev.file_path}`} controls style={{ width: '100%' }} />
+                        )}
+                        {ev.file_type === 'document' && (
+                          <Button size="small" variant="outlined" component="a" target="_blank"
+                            href={`${UPLOAD_BASE}${ev.file_path}`}>
+                            📄 {ev.original_name || 'Open document'}
+                          </Button>
+                        )}
+                        {ev.original_name && ev.file_type !== 'document' && (
+                          <Typography sx={{ fontSize: 10, color: 'text.secondary', mt: 0.3 }}>{ev.original_name}</Typography>
+                        )}
+                      </Box>
+                    ))}
+                  </Box>
                 </Box>
               )}
 

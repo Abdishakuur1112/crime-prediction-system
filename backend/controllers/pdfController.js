@@ -1,5 +1,6 @@
 const { pool } = require('../config/database');
 const { generateReportPDF } = require('../services/pdfService');
+const { logActivity } = require('../middleware/activityLogger');
 
 /**
  * Gather all report data (immediate + historical + prediction)
@@ -257,6 +258,13 @@ const exportReportPDF = async (req, res) => {
       'INSERT INTO audit_logs (user_id, action, details) VALUES (?, ?, ?)',
       [req.user.id, 'EXPORT_PDF', `Report PDF (${sections.join('+')}, ${days}-day, scope: ${scopeLabel})`]
     );
+
+    await logActivity({
+      req, actionType: 'report_generated', status: 'success',
+      description: `${req.user.full_name} generated a PDF report (${sections.join('+')}, ${days}-day, ${scopeLabel})`,
+      targetType: 'report_export', targetLabel: scopeLabel,
+      details: { sections, days, scope: scopeLabel },
+    });
 
     const typeLabel = sections.length === 3 ? 'Full' :
       sections.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join('-');

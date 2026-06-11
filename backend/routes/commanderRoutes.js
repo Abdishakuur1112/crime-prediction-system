@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate, requireRoles } = require('../middleware/auth');
+const { handleUpload } = require('../middleware/uploadHandler');
 const cc = require('../controllers/commanderController');
 
 router.use(authenticate);
@@ -26,6 +27,8 @@ router.get('/case-history/:reportId', cc.getCaseHistory);
 router.get('/my-assignments', cc.getMyAssignments);
 router.post('/assignments/:id/acknowledge', cc.acknowledgeAssignment);
 router.post('/assignments/:id/complete', cc.completeAssignment);
+router.post('/cases/:reportId/evidence', handleUpload, cc.addCaseEvidence);
+router.delete('/cases/:reportId/evidence/:evidenceId', cc.deleteCaseEvidence);
 router.post('/assignments/:id/refer-back', cc.referBackAssignment);
 router.post('/toggle-availability', cc.toggleAvailability);
 router.get('/performance', cc.getMyPerformance);

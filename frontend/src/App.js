@@ -21,6 +21,7 @@ import ManageCommandersPage from './pages/officer/ManageCommandersPage';
 import CommanderPerformancePage from './pages/officer/CommanderPerformancePage';
 import AlertsPage from './pages/AlertsPage';
 import OfficerAlertsPage from './pages/officer/OfficerAlertsPage';
+import EvidenceArchivePage from './pages/officer/EvidenceArchivePage';
 import ChatPage from './pages/ChatPage';
 import SettingsPage from './pages/SettingsPage';
 
@@ -86,6 +87,7 @@ function App() {
               <Route path="ai-predictions" element={<AIPredictionsPage />} />
               <Route path="personnel" element={<PersonnelPage />} />
               <Route path="civilians" element={<CivilianRegistryPage />} />
+              <Route path="evidence-archive" element={<EvidenceArchivePage />} />
               <Route path="commander-performance" element={<CommanderPerformancePage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="send-order" element={<SendOrderPage />} />
@@ -105,6 +107,7 @@ function App() {
               <Route path="my-reports" element={<ReportsPage />} />
               <Route path="district-map" element={<TacticalMapPage />} />
               <Route path="alerts" element={<OfficerAlertsPage />} />
+              <Route path="evidence-archive" element={<EvidenceArchivePage />} />
               <Route path="orders" element={<OrdersInboxPage />} />
               <Route path="incoming-reports" element={<IncomingPublicReportsPage />} />
               <Route path="manage-commanders" element={<ManageCommandersPage />} />

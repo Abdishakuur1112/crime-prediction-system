@@ -7,6 +7,7 @@ import {
 import {
   History, Search, Refresh, CheckCircle, ErrorOutline,
   Login, PersonAdd, Edit, Block, Delete, Key, Update,
+  Send, Campaign, PictureAsPdf, Description, Report, Undo, AssignmentTurnedIn,
 } from '@mui/icons-material';
 import api from '../../services/api';
 
@@ -19,6 +20,17 @@ const ACTION_ICONS = {
   unsuspend_user: <CheckCircle sx={{ fontSize: 14 }} />,
   reset_password: <Key sx={{ fontSize: 14 }} />,
   delete_user: <Delete sx={{ fontSize: 14 }} />,
+  civilian_report_submitted: <Report sx={{ fontSize: 14 }} />,
+  civilian_report_accepted: <AssignmentTurnedIn sx={{ fontSize: 14 }} />,
+  civilian_report_rejected: <Block sx={{ fontSize: 14 }} />,
+  report_created: <Description sx={{ fontSize: 14 }} />,
+  report_generated: <PictureAsPdf sx={{ fontSize: 14 }} />,
+  report_dispatched: <Send sx={{ fontSize: 14 }} />,
+  report_reassigned: <Send sx={{ fontSize: 14 }} />,
+  investigation_started: <Search sx={{ fontSize: 14 }} />,
+  case_resolved: <CheckCircle sx={{ fontSize: 14 }} />,
+  referred_back: <Undo sx={{ fontSize: 14 }} />,
+  order_sent: <Campaign sx={{ fontSize: 14 }} />,
 };
 
 const ACTION_COLORS = {
@@ -30,6 +42,17 @@ const ACTION_COLORS = {
   unsuspend_user: { bg: '#D1FAE5', color: '#065F46' },
   reset_password: { bg: '#FEF3C7', color: '#92400E' },
   delete_user: { bg: '#FEE2E2', color: '#991B1B' },
+  civilian_report_submitted: { bg: '#E0E7FF', color: '#3730A3' },
+  civilian_report_accepted: { bg: '#D1FAE5', color: '#065F46' },
+  civilian_report_rejected: { bg: '#FEE2E2', color: '#991B1B' },
+  report_created: { bg: '#DBEAFE', color: '#1E40AF' },
+  report_generated: { bg: '#F3E8FF', color: '#6B21A8' },
+  report_dispatched: { bg: '#CFFAFE', color: '#155E75' },
+  report_reassigned: { bg: '#CFFAFE', color: '#155E75' },
+  investigation_started: { bg: '#FEF3C7', color: '#92400E' },
+  case_resolved: { bg: '#D1FAE5', color: '#065F46' },
+  referred_back: { bg: '#FFE4E6', color: '#9F1239' },
+  order_sent: { bg: '#FCE7F3', color: '#9D174D' },
   default: { bg: '#F3F4F6', color: '#374151' },
 };
 
@@ -116,6 +139,16 @@ const ActivityLogsPage = () => {
             <MenuItem value="unsuspend_user">User unsuspended</MenuItem>
             <MenuItem value="reset_password">Password reset</MenuItem>
             <MenuItem value="delete_user">User deleted</MenuItem>
+            <MenuItem value="civilian_report_submitted">Civilian report submitted</MenuItem>
+            <MenuItem value="civilian_report_accepted">Civilian report accepted</MenuItem>
+            <MenuItem value="civilian_report_rejected">Civilian report rejected</MenuItem>
+            <MenuItem value="report_created">Report filed</MenuItem>
+            <MenuItem value="report_generated">Report generated (PDF)</MenuItem>
+            <MenuItem value="report_dispatched">Dispatched to commander</MenuItem>
+            <MenuItem value="investigation_started">Investigation started</MenuItem>
+            <MenuItem value="case_resolved">Case resolved</MenuItem>
+            <MenuItem value="referred_back">Referred back</MenuItem>
+            <MenuItem value="order_sent">Order sent</MenuItem>
           </Select>
         </FormControl>
 

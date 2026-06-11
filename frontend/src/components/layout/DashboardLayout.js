@@ -3,7 +3,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useThemeMode } from '../../context/ThemeContext';
 import { getSocket } from '../../services/socket';
-import { alertsAPI, ordersAPI, civilianReportsAPI } from '../../services/api';
+import api, { alertsAPI, ordersAPI, civilianReportsAPI } from '../../services/api';
 import {
   Box, Drawer, AppBar, Toolbar, Typography, List, ListItem, ListItemButton,
   ListItemIcon, ListItemText, Avatar, IconButton, Badge, Tooltip, ToggleButtonGroup,
@@ -14,7 +14,7 @@ import {
   People, Settings, LightMode, DarkMode, Notifications, Logout,
   Speed,
   AddCircle, Forum, Campaign, Inbox, Shield, AdminPanelSettings, History,
-  Star, Groups,
+  Star, Groups, Inventory2,
 } from '@mui/icons-material';
 
 const SPF_NAVY = '#1B3A6B';
@@ -55,6 +55,7 @@ const adminMenu = [
   { section: 'Administration', items: [
     { label: 'Personnel', icon: <People />, path: '/admin/personnel' },
     { label: 'Civilians', icon: <Groups />, path: '/admin/civilians' },
+    { label: 'Evidence Archive', icon: <Inventory2 />, path: '/admin/evidence-archive' },
     { label: 'Commander Performance', icon: <Speed />, path: '/admin/commander-performance' },
     { label: 'Settings', icon: <Settings />, path: '/admin/settings' },
   ]},
@@ -77,6 +78,7 @@ const officerMenu = [
     { label: 'Incoming Reports', icon: <Inbox />, path: '/officer/incoming-reports', badgeKey: 'incoming' },
     { label: 'Manage Commanders', icon: <People />, path: '/officer/manage-commanders' },
     { label: 'Commander Performance', icon: <Speed />, path: '/officer/commander-performance' },
+    { label: 'Evidence Archive', icon: <Inventory2 />, path: '/officer/evidence-archive' },
     { label: 'District map', icon: <Map />, path: '/officer/district-map' },
     { label: 'Alerts', icon: <NotificationsActive />, path: '/officer/alerts' },
     { label: 'Orders', icon: <Inbox />, path: '/officer/orders', badgeKey: 'orders' },
@@ -149,8 +151,11 @@ const DashboardLayout = () => {
           setUnreadOrders(r.data.unread_count || 0);
         } catch {}
         try {
-          const ci = await civilianReportsAPI.list({ status: 'pending' });
-          setUnreadIncoming((ci.data.reports || []).length);
+          const [ci, rv] = await Promise.all([
+            civilianReportsAPI.list({ status: 'pending' }),
+            api.get('/commander/officer-cases', { params: { status: 'review' } }),
+          ]);
+          setUnreadIncoming((ci.data.reports || []).length + (rv.data.cases || []).length);
         } catch {}
       }
     };
@@ -164,8 +169,11 @@ const DashboardLayout = () => {
       ordersAPI.list().then(r => setUnreadOrders(r.data.unread_count || 0)).catch(() => {});
     }
     if (location.pathname === '/officer/incoming-reports') {
-      civilianReportsAPI.list({ status: 'pending' })
-        .then(r => setUnreadIncoming((r.data.reports || []).length)).catch(() => {});
+      Promise.all([
+        civilianReportsAPI.list({ status: 'pending' }),
+        api.get('/commander/officer-cases', { params: { status: 'review' } }),
+      ]).then(([r, rv]) => setUnreadIncoming((r.data.reports || []).length + (rv.data.cases || []).length))
+        .catch(() => {});
     }
     if (location.pathname === '/officer/messages' || location.pathname === '/admin/messages') {
       setUnreadMessages(0);
@@ -239,6 +247,19 @@ const DashboardLayout = () => {
       if (!data.officer_id || data.officer_id !== user?.id) return;
       setSnackbar({ severity: 'success', message: data.message });
     };
+    const handleReportSubmitted = (data) => {
+      // Commander submitted an investigation report → dispatching officer reviews
+      if (!data.officer_id || data.officer_id !== user?.id) return;
+      setUnreadCount(c => c + 1);
+      setUnreadIncoming(c => c + 1);
+      playAlarm(false);
+      setSnackbar({ severity: 'info', message: data.message || 'A commander submitted an investigation report for your review.' });
+    };
+    const handleEvidenceAdded = (data) => {
+      // Commander added evidence to a case dispatched by this officer
+      if (!data.officer_id || data.officer_id !== user?.id) return;
+      setSnackbar({ severity: 'info', message: data.message || 'New evidence added to one of your cases.' });
+    };
     const handleAssignmentOverdue = (data) => {
       // Recurring alarm to the dispatching officer until the case is resolved
       if (!data.officer_id || data.officer_id !== user?.id) return;
@@ -266,11 +287,15 @@ const DashboardLayout = () => {
     socket.on('commander_completed', handleCommanderCompleted);
     socket.on('assignment_overdue', handleAssignmentOverdue);
     socket.on('assignment_reminder', handleAssignmentReminder);
+    socket.on('commander_report_submitted', handleReportSubmitted);
+    socket.on('case_evidence_added', handleEvidenceAdded);
     return () => {
       socket.off('new_report', handleNewReport);
       socket.off('civilian_new_report', handleCivilianNew);
       socket.off('civilian_critical_alert', handleCivilianNew);
       socket.off('chat_message', handleChatMessage);
+      socket.off('commander_report_submitted', handleReportSubmitted);
+      socket.off('case_evidence_added', handleEvidenceAdded);
       socket.off('connect', joinRooms);
       socket.off('critical_alert', handleCriticalAlert);
       socket.off('cluster_alert', handleClusterAlert);

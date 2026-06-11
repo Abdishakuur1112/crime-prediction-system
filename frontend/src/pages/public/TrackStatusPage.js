@@ -20,6 +20,7 @@ const STATUS_CONFIG = {
   resolved: { label: 'Waa La Xaliyay', color: '#16A34A', bg: '#D1FAE5', icon: <CheckCircle /> },
   disputed: { label: 'Khilaaf', color: '#DC2626', bg: '#FEE2E2', icon: <ThumbDown /> },
   rejected: { label: 'Lama Aqbalin', color: '#6B7280', bg: '#F3F4F6', icon: <ThumbDown /> },
+  transferred: { label: 'Waa La Gudbiyay (Transfer)', color: '#374151', bg: '#E5E7EB', icon: <CheckCircle /> },
 };
 
 const TrackStatusPage = () => {
@@ -172,7 +173,7 @@ const TrackStatusPage = () => {
                   </Typography>
                 </Box>
                 {(() => {
-                  const cfg = STATUS_CONFIG[data.report.status] || STATUS_CONFIG.pending;
+                  const cfg = (data.report.case_status === 'closed' ? STATUS_CONFIG.transferred : null) || STATUS_CONFIG[data.report.status] || STATUS_CONFIG.pending;
                   return (
                     <Chip
                       icon={cfg.icon}

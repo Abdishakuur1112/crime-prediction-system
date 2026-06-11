@@ -1,6 +1,9 @@
 const { pool } = require('../config/database');
 const notificationService = require('../services/notificationService');
 const analysisService = require('../services/analysisService');
+const { logActivity } = require('../middleware/activityLogger');
+const { getUploadedFiles, classifyFile } = require('../middleware/uploadHandler');
+const { saveEvidence } = require('./civilianController');
 
 /**
  * Generate sequential report code: INC-XXXX
@@ -79,8 +82,10 @@ const createReport = async (req, res) => {
     const finalSeverity = ['P1', 'P2', 'P3', 'P4'].includes(severity) ? severity : 'P3';
     const finalOccurredAt = occurred_at || new Date();
 
-    // Optional scene photo (reuses the civilian upload handler / folder).
-    const photoPath = req.file ? `/uploads/civilian/${req.file.filename}` : null;
+    // Optional scene evidence (multer .fields: photo + evidence).
+    const uploadedFiles = getUploadedFiles(req);
+    const firstImage = uploadedFiles.find(f => classifyFile(f) === 'image');
+    const photoPath = firstImage ? `/uploads/civilian/${firstImage.filename}` : null;
 
     // Officer selects an available commander on the form. Validate up-front so
     // we never leave an orphaned report if the choice is invalid.
@@ -183,6 +188,19 @@ const createReport = async (req, res) => {
         : 'Report filed (open — no commander selected).',
       report: newReport,
       assignment,
+    });
+
+    await saveEvidence({
+      files: uploadedFiles,
+      crimeReportId: newReport.id,
+      uploadedByUserId: req.user.id,
+    });
+
+    await logActivity({
+      req, actionType: 'report_created', status: 'success',
+      description: `${req.user.full_name} filed report ${newReport.report_code}${assignment ? ` (dispatched to ${assignment.commander_name})` : ''}`,
+      targetType: 'crime_report', targetId: newReport.id, targetLabel: newReport.report_code,
+      details: { severity: newReport.severity, district_id: newReport.district_id },
     });
 
     // ===== BACKGROUND PROCESSING (does not block the response) =====
@@ -449,7 +467,117 @@ const getDistricts = async (req, res) => {
   }
 };
 
+const getReportEvidence = async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, file_path, file_type, original_name, created_at
+       FROM report_evidence WHERE crime_report_id = ? ORDER BY id`,
+      [req.params.id]
+    );
+    res.json({ success: true, evidence: rows });
+  } catch (err) {
+    console.error('getReportEvidence error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load evidence.' });
+  }
+};
+
+const getEvidenceArchive = async (req, res) => {
+  try {
+    let query = `
+      SELECT cr.id, cr.report_code, cr.source_code, cr.severity, cr.status,
+             cr.occurred_at, cr.resolved_at,
+             COALESCE(ct.name, cr.crime_type_text) as crime_type_name,
+             d.name as district_name,
+             COUNT(ev.id) as evidence_count
+      FROM crime_reports cr
+      JOIN report_evidence ev ON ev.crime_report_id = cr.id
+      LEFT JOIN crime_types ct ON cr.crime_type_id = ct.id
+      JOIN districts d ON cr.district_id = d.id
+      WHERE cr.status IN ('resolved','closed')
+    `;
+    const params = [];
+
+    // Officers only see their own district's archive
+    if (req.user.role === 'officer' && req.user.district_id) {
+      query += ' AND cr.district_id = ?';
+      params.push(req.user.district_id);
+    }
+
+    query += ' GROUP BY cr.id ORDER BY cr.resolved_at DESC, cr.id DESC LIMIT 300';
+
+    const [rows] = await pool.query(query, params);
+    res.json({ success: true, cases: rows });
+  } catch (err) {
+    console.error('getEvidenceArchive error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load evidence archive.' });
+  }
+};
+
+const downloadEvidenceZip = async (req, res) => {
+  try {
+    let archiver;
+    try {
+      const mod = require('archiver');
+      // archiver v7 exports a function; v8 may export { default } or { create }
+      archiver = typeof mod === 'function' ? mod : (mod.default || mod.create);
+      if (typeof archiver !== 'function') throw new Error('unsupported archiver export');
+    } catch (e) {
+      return res.status(500).json({
+        success: false,
+        message: "Zip library problem. Run: npm install archiver@7 (in the backend folder), then restart.",
+      });
+    }
+
+    const { id } = req.params;
+    const [repRows] = await pool.query(
+      `SELECT report_code FROM crime_reports WHERE id = ?`, [id]
+    );
+    if (repRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+
+    const [files] = await pool.query(
+      `SELECT file_path, file_type, original_name FROM report_evidence
+       WHERE crime_report_id = ? ORDER BY id`, [id]
+    );
+    if (files.length === 0) {
+      return res.status(404).json({ success: false, message: 'No evidence files for this case.' });
+    }
+
+    const path = require('path');
+    const fs = require('fs');
+    const zipName = `evidence-${repRows[0].report_code || 'case-' + id}.zip`;
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${zipName}"`);
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    archive.on('error', (err) => { console.error('zip error:', err); try { res.end(); } catch (_) {} });
+    archive.pipe(res);
+
+    files.forEach((f, i) => {
+      const abs = path.join(__dirname, '..', f.file_path.replace(/^\//, ''));
+      if (fs.existsSync(abs)) {
+        const base = f.original_name || path.basename(abs);
+        archive.file(abs, { name: `${String(i + 1).padStart(2, '0')}-${base}` });
+      }
+    });
+
+    await archive.finalize();
+  } catch (err) {
+    console.error('downloadEvidenceZip error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        message: `Failed to build evidence zip: ${err.message || err.code || 'unknown error'}`,
+      });
+    }
+  }
+};
+
 module.exports = {
-  createReport, listReports, getReport, updateReportStatus,
+  createReport, listReports, getReport, updateReportStatus, getReportEvidence,
+  getEvidenceArchive,
+  downloadEvidenceZip,
   getCrimeTypes, getDistricts
 };

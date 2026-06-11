@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
 const { pool } = require('../config/database');
 const { generateToken } = require('../config/jwt');
+const { logActivity } = require('../middleware/activityLogger');
 
 /**
  * POST /api/auth/login
@@ -26,6 +27,11 @@ const login = async (req, res) => {
     );
 
     if (rows.length === 0) {
+      await logActivity({
+        req, actionType: 'login_failed', status: 'failure',
+        description: `Failed login attempt for unknown email: ${email}`,
+        actorName: email, actorRole: 'unknown',
+      });
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials.'
@@ -44,6 +50,12 @@ const login = async (req, res) => {
     const isPasswordValid = await bcrypt.compare(password, user.password);
 
     if (!isPasswordValid) {
+      await logActivity({
+        req, actionType: 'login_failed', status: 'failure',
+        description: `Failed login (wrong password): ${user.full_name}`,
+        actorId: user.id, actorName: user.full_name, actorRole: user.role,
+        targetType: 'user', targetId: user.id, targetLabel: user.full_name,
+      });
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials.'
@@ -58,6 +70,13 @@ const login = async (req, res) => {
       'INSERT INTO audit_logs (user_id, action, ip_address) VALUES (?, ?, ?)',
       [user.id, 'LOGIN', req.ip]
     );
+
+    await logActivity({
+      req, actionType: 'login', status: 'success',
+      description: `${user.full_name} logged in`,
+      actorId: user.id, actorName: user.full_name, actorRole: user.role,
+      targetType: 'user', targetId: user.id, targetLabel: user.full_name,
+    });
 
     const token = generateToken({
       id: user.id,

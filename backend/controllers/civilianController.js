@@ -2,6 +2,27 @@ const { pool } = require('../config/database');
 const path = require('path');
 const notificationService = require('../services/notificationService');
 const analysisService = require('../services/analysisService');
+const { logActivity } = require('../middleware/activityLogger');
+const { getUploadedFiles, classifyFile } = require('../middleware/uploadHandler');
+
+/** Insert uploaded files into report_evidence. */
+async function saveEvidence({ files, civilianReportId = null, crimeReportId = null, uploadedByUserId = null }) {
+  if (!files || files.length === 0) return;
+  const values = files.map(f => [
+    civilianReportId, crimeReportId,
+    `/uploads/civilian/${f.filename}`,
+    classifyFile(f),
+    f.originalname || null,
+    uploadedByUserId,
+  ]);
+  await pool.query(
+    `INSERT INTO report_evidence
+       (civilian_report_id, crime_report_id, file_path, file_type, original_name, uploaded_by_user_id)
+     VALUES ?`,
+    [values]
+  );
+}
+exports.saveEvidence = saveEvidence;
 
 // ===========================================================
 // Helper: Generate unique submission code (CIV-2026-NNNN)
@@ -66,8 +87,10 @@ exports.submitReport = async (req, res) => {
     // === Generate code ===
     const code = await generateSubmissionCode();
 
-    // === Photo path (if uploaded by multer) ===
-    const photoPath = req.file ? `/uploads/civilian/${req.file.filename}` : null;
+    // === Uploaded files (multer .fields: photo + evidence) ===
+    const uploadedFiles = getUploadedFiles(req);
+    const firstImage = uploadedFiles.find(f => classifyFile(f) === 'image');
+    const photoPath = firstImage ? `/uploads/civilian/${firstImage.filename}` : null;
 
     // === Insert ===
     const [result] = await pool.query(
@@ -115,6 +138,16 @@ exports.submitReport = async (req, res) => {
       io.to(`district_${district_id}`).emit('civilian_new_report', payload);
     }
 
+    await saveEvidence({ files: uploadedFiles, civilianReportId: result.insertId });
+
+    await logActivity({
+      req, actionType: 'civilian_report_submitted', status: 'success',
+      actorName: 'Civilian (public)', actorRole: 'civilian',
+      description: `Civilian submitted report: ${crime_type} (${code})`,
+      targetType: 'civilian_report', targetId: result.insertId, targetLabel: code,
+      details: { severity: sev, district_id },
+    });
+
     res.status(201).json({
       success: true,
       submission_code: code,
@@ -141,8 +174,10 @@ exports.trackStatus = async (req, res) => {
         cr.submission_code, cr.crime_type, cr.description, cr.severity,
         cr.status, cr.created_at, cr.resolved_at,
         cr.feedback_satisfied, cr.feedback_text,
+        crs.status AS case_status,
         d.name AS district_name
       FROM civilian_reports cr
+      LEFT JOIN crime_reports crs ON crs.id = cr.crime_report_id
       LEFT JOIN districts d ON cr.district_id = d.id
       WHERE cr.submission_code = ?`,
       [code]
@@ -475,6 +510,19 @@ exports.acceptCivilianReport = async (req, res) => {
       }
     })();
 
+    // Carry civilian evidence over to the official crime report
+    await pool.query(
+      'UPDATE report_evidence SET crime_report_id = ? WHERE civilian_report_id = ?',
+      [insertResult.insertId, cr.id]
+    );
+
+    await logActivity({
+      req, actionType: 'civilian_report_accepted', status: 'success',
+      description: `Accepted civilian report ${cr.submission_code} → filed as ${reportCode}`,
+      targetType: 'crime_report', targetId: insertResult.insertId, targetLabel: reportCode,
+      details: { submission_code: cr.submission_code, severity: officerSeverity },
+    });
+
     res.json({
       success: true,
       message: 'Report accepted and filed as official report.',
@@ -505,6 +553,12 @@ exports.rejectCivilianReport = async (req, res) => {
        VALUES (?, 'system', ?, 'Somali Police Force', ?)`,
       [id, req.user.id, `Warbixintaada lama qaadi karo. Sabab: ${reason || 'Not provided'}`]
     );
+
+    await logActivity({
+      req, actionType: 'civilian_report_rejected', status: 'success',
+      description: `Rejected civilian report #${id}. Reason: ${reason || 'Not provided'}`,
+      targetType: 'civilian_report', targetId: Number(id), targetLabel: `Civilian #${id}`,
+    });
 
     res.json({ success: true, message: 'Report rejected.' });
   } catch (err) {
@@ -565,6 +619,20 @@ exports.resolveCivilianReport = async (req, res) => {
 // ===========================================================
 // GET /api/super-admin/civilian/:id/pii  (super_admin only — view PII)
 // ===========================================================
+exports.getCivilianEvidence = async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, file_path, file_type, original_name, created_at
+       FROM report_evidence WHERE civilian_report_id = ? ORDER BY id`,
+      [req.params.id]
+    );
+    res.json({ success: true, evidence: rows });
+  } catch (err) {
+    console.error('getCivilianEvidence error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load evidence.' });
+  }
+};
+
 exports.getCivilianPII = async (req, res) => {
   try {
     const { id } = req.params;

@@ -32,6 +32,18 @@ const CivilianRegistryPage = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
+  const [evidenceList, setEvidenceList] = useState([]);
+
+  const openDetail = async (r) => {
+    setSelected(r);
+    setEvidenceList([]);
+    try {
+      const res = await civilianReportsAPI.evidence(r.id);
+      setEvidenceList(res.data.evidence || []);
+    } catch {
+      setEvidenceList([]);
+    }
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -144,7 +156,7 @@ const CivilianRegistryPage = () => {
                       </TableCell>
                       <TableCell sx={{ fontSize: 11, color: 'text.secondary' }}>{fmtDate(r.created_at)}</TableCell>
                       <TableCell align="right">
-                        <IconButton size="small" onClick={() => setSelected(r)}>
+                        <IconButton size="small" onClick={() => openDetail(r)}>
                           <Visibility sx={{ fontSize: 16 }} />
                         </IconButton>
                       </TableCell>
@@ -190,13 +202,41 @@ const CivilianRegistryPage = () => {
               </Grid>
               <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mt: 2, mb: 0.5 }}>Description</Typography>
               <Typography sx={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{selected.description || '—'}</Typography>
-              {selected.photo_path && (
+              {(evidenceList.length > 0 || selected.photo_path) && (
                 <Box sx={{ mt: 2 }}>
                   <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>
-                    <PhotoCamera sx={{ fontSize: 13, verticalAlign: 'middle', mr: 0.5 }} />Evidence photo
+                    <PhotoCamera sx={{ fontSize: 13, verticalAlign: 'middle', mr: 0.5 }} />Evidence ({evidenceList.length || 1})
                   </Typography>
-                  <img src={`${UPLOAD_BASE}${selected.photo_path}`} alt="evidence"
-                    style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                  {evidenceList.length === 0 && selected.photo_path && (
+                    <img src={`${UPLOAD_BASE}${selected.photo_path}`} alt="evidence"
+                      style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                  )}
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                    {evidenceList.map(ev => (
+                      <Box key={ev.id}>
+                        {ev.file_type === 'image' && (
+                          <img src={`${UPLOAD_BASE}${ev.file_path}`} alt={ev.original_name || 'evidence'}
+                            style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                        )}
+                        {ev.file_type === 'video' && (
+                          <video src={`${UPLOAD_BASE}${ev.file_path}`} controls
+                            style={{ width: '100%', maxHeight: 320, borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                        )}
+                        {ev.file_type === 'audio' && (
+                          <audio src={`${UPLOAD_BASE}${ev.file_path}`} controls style={{ width: '100%' }} />
+                        )}
+                        {ev.file_type === 'document' && (
+                          <Button size="small" variant="outlined" component="a" target="_blank"
+                            href={`${UPLOAD_BASE}${ev.file_path}`}>
+                            📄 {ev.original_name || 'Open document'}
+                          </Button>
+                        )}
+                        {ev.original_name && ev.file_type !== 'document' && (
+                          <Typography sx={{ fontSize: 10, color: 'text.secondary', mt: 0.3 }}>{ev.original_name}</Typography>
+                        )}
+                      </Box>
+                    ))}
+                  </Box>
                 </Box>
               )}
             </DialogContent>

@@ -7,6 +7,7 @@ import {
 import {
   Inbox, Cancel, Visibility, Refresh, LocationOn, AccessTime, PhotoCamera,
   Shield, Star, Search, CheckCircle, ReportProblem, Replay, Lock, History, NotificationsActive,
+  FactCheck,
 } from '@mui/icons-material';
 import api from '../../services/api';
 import DispatchToCommanderDialog from '../../components/dialogs/DispatchToCommanderDialog';
@@ -30,15 +31,20 @@ const ACTION_LABELS = {
   reassigned_to_commander: { label: 'Reassigned to Commander', color: '#9A3412' },
   investigation_started: { label: 'Investigation Started', color: '#5B21B6' },
   case_resolved: { label: 'Case Resolved by Commander', color: '#16A34A' },
+  report_submitted: { label: 'Report Submitted for Review', color: '#0E7490' },
+  evidence_added: { label: 'Evidence Added by Commander', color: '#6B21A8' },
   civilian_satisfied: { label: 'Civilian Satisfied (Closed)', color: '#16A34A' },
   civilian_disputed: { label: 'Civilian Disputed', color: '#991B1B' },
-  officer_closed: { label: 'Officer Closed Case', color: '#374151' },
+  officer_closed: { label: 'Transferred by Officer', color: '#374151' },
+  officer_resolved: { label: 'Resolved by Officer', color: '#16A34A' },
 };
 
 const IncomingPublicReportsPage = () => {
   const [tab, setTab] = useState(0); // 0=Pending, 1=Investigating, 2=Resolved, 3=Disputed
   const [pendingReports, setPendingReports] = useState([]); // civilian_reports pending
   const [rejectedReports, setRejectedReports] = useState([]); // civilian_reports rejected
+  const [dispatchedCases, setDispatchedCases] = useState([]); // dispatched, not yet opened by commander
+  const [referredCases, setReferredCases] = useState([]); // referred back by commander
   const [officerCases, setOfficerCases] = useState([]); // crime_reports by status
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
@@ -48,18 +54,60 @@ const IncomingPublicReportsPage = () => {
   const [dispatchDialog, setDispatchDialog] = useState({ open: false, report: null, isReassignment: false, previousAssignmentId: null });
   const [closeDialog, setCloseDialog] = useState({ open: false, caseItem: null, comment: '' });
   const [historyDialog, setHistoryDialog] = useState({ open: false, caseItem: null, history: [] });
+  const [evidenceFor, setEvidenceFor] = useState({ id: null, items: [] });
+  const [reviewDialog, setReviewDialog] = useState({ open: false, caseItem: null, comment: '', finalizing: false });
+
+  const openReview = async (c) => {
+    setReviewDialog({ open: true, caseItem: c, comment: '', finalizing: false });
+    setEvidenceFor({ id: c.id, items: [] });
+    try {
+      const res = await api.get(`/reports/${c.id}/evidence`);
+      setEvidenceFor({ id: c.id, items: res.data.evidence || [] });
+    } catch {
+      setEvidenceFor({ id: c.id, items: [] });
+    }
+  };
+
+  const handleFinalize = async (outcome) => {
+    const c = reviewDialog.caseItem;
+    if (!c) return;
+    setReviewDialog(prev => ({ ...prev, finalizing: true }));
+    try {
+      await api.post(`/commander/cases/${c.id}/officer-close`, {
+        outcome,
+        comment: reviewDialog.comment || undefined,
+      });
+      setFeedback({
+        severity: 'success',
+        text: outcome === 'resolved'
+          ? 'Case marked as resolved. Civilian has been notified for feedback.'
+          : 'Case transferred. Civilian has been notified for feedback.',
+      });
+      setReviewDialog({ open: false, caseItem: null, comment: '', finalizing: false });
+      fetchData();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed to finalize case.' });
+      setReviewDialog(prev => ({ ...prev, finalizing: false }));
+    }
+  };
 
   const fetchData = async () => {
     setLoading(true);
     try {
       if (tab === 0) {
-        const res = await api.get('/civilian-reports', { params: { status: 'pending' } });
+        const [res, disp, refd] = await Promise.all([
+          api.get('/civilian-reports', { params: { status: 'pending' } }),
+          api.get('/commander/officer-cases', { params: { status: 'dispatched' } }),
+          api.get('/commander/officer-cases', { params: { status: 'referred' } }),
+        ]);
         setPendingReports(res.data.reports || []);
+        setDispatchedCases(disp.data.cases || []);
+        setReferredCases(refd.data.cases || []);
       } else if (tab === 4) {
         const res = await api.get('/civilian-reports', { params: { status: 'rejected' } });
         setRejectedReports(res.data.reports || []);
       } else {
-        const statusMap = { 1: 'investigating', 2: 'resolved', 3: 'disputed' };
+        const statusMap = { 1: 'investigating', 2: 'review', 3: 'resolved' };
         const res = await api.get('/commander/officer-cases', { params: { status: statusMap[tab] } });
         setOfficerCases(res.data.cases || []);
       }
@@ -254,10 +302,10 @@ const IncomingPublicReportsPage = () => {
         )}
 
         {/* Investigating: show whether the commander has opened it + reminder */}
-        {tabType === 'investigating' && c.status === 'dispatched' && (
+        {tabType === 'dispatched' && (
           <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between"
             sx={{ mt: 1, flexWrap: 'wrap', gap: 1 }}>
-            <Chip label="Awaiting commander — not opened yet" size="small"
+            <Chip label="Dispatched to commander — awaiting opening" size="small"
               sx={{ bgcolor: '#FEF3C7', color: '#92400E', fontSize: 10, fontWeight: 600 }} />
             <Button size="small" variant="contained" startIcon={<NotificationsActive />}
               onClick={() => handleRemind(c)} sx={{ bgcolor: '#B45309', '&:hover': { bgcolor: '#92400E' } }}>
@@ -265,9 +313,40 @@ const IncomingPublicReportsPage = () => {
             </Button>
           </Stack>
         )}
+        {tabType === 'referred' && (
+          <Box sx={{ mt: 1 }}>
+            <Box sx={{ bgcolor: '#FFF1F2', p: 1.2, borderRadius: 0.5, borderLeft: '3px solid #9F1239', mb: 1 }}>
+              <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: '#9F1239', mb: 0.3 }}>
+                Referred back by commander {c.commander_name ? `— ${c.commander_name}` : ''}
+              </Typography>
+              <Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                {c.referback_comment || 'No comment provided.'}
+              </Typography>
+            </Box>
+            <Stack direction="row" spacing={1} justifyContent="flex-end">
+              <Button size="small" variant="contained" startIcon={<Replay />}
+                onClick={() => handleReassign(c)}>
+                Dispatch to another commander
+              </Button>
+            </Stack>
+          </Box>
+        )}
         {tabType === 'investigating' && c.status === 'in_progress' && (
           <Chip label="Commander investigating" size="small"
             sx={{ bgcolor: '#DBEAFE', color: '#1E40AF', fontSize: 10, fontWeight: 600, mt: 1 }} />
+        )}
+
+        {/* Review: commander submitted a report — officer reviews via dialog */}
+        {tabType === 'review' && (
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between"
+            sx={{ mt: 1, flexWrap: 'wrap', gap: 1 }}>
+            <Chip label="Commander report received — awaiting your review" size="small"
+              sx={{ bgcolor: '#D1FAE5', color: '#065F46', fontSize: 10, fontWeight: 600 }} />
+            <Button size="small" variant="contained" startIcon={<Visibility />}
+              onClick={() => openReview(c)}>
+              View report
+            </Button>
+          </Stack>
         )}
 
         {/* Actions per tab */}
@@ -313,15 +392,15 @@ const IncomingPublicReportsPage = () => {
   );
 
   const tabConfig = [
-    { label: 'Pending', icon: <Inbox sx={{ fontSize: 16 }} />, count: pendingReports.length },
+    { label: 'Pending', icon: <Inbox sx={{ fontSize: 16 }} />, count: pendingReports.length + dispatchedCases.length + referredCases.length },
     { label: 'Investigating', icon: <Search sx={{ fontSize: 16 }} />, count: tab === 1 ? officerCases.length : null },
-    { label: 'Resolved', icon: <CheckCircle sx={{ fontSize: 16 }} />, count: tab === 2 ? officerCases.length : null },
-    { label: 'Disputed', icon: <ReportProblem sx={{ fontSize: 16 }} />, count: tab === 3 ? officerCases.length : null },
+    { label: 'Review', icon: <FactCheck sx={{ fontSize: 16 }} />, count: tab === 2 ? officerCases.length : null },
+    { label: 'Resolved', icon: <CheckCircle sx={{ fontSize: 16 }} />, count: tab === 3 ? officerCases.length : null },
     { label: 'Rejected', icon: <Cancel sx={{ fontSize: 16 }} />, count: tab === 4 ? rejectedReports.length : null },
   ];
 
   const dataToShow = tab === 0 ? pendingReports : tab === 4 ? rejectedReports : officerCases;
-  const tabType = ['pending', 'investigating', 'resolved', 'disputed', 'rejected'][tab];
+  const tabType = ['pending', 'investigating', 'review', 'resolved', 'rejected'][tab];
 
   return (
     <Box>
@@ -356,16 +435,20 @@ const IncomingPublicReportsPage = () => {
 
       {loading ? (
         <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress /></Box>
-      ) : dataToShow.length === 0 ? (
+      ) : (tab === 0 ? pendingReports.length + dispatchedCases.length + referredCases.length === 0 : dataToShow.length === 0) ? (
         <Card sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
           <Inbox sx={{ fontSize: 48, opacity: 0.3, mb: 1 }} />
           <Typography>No cases in this category.</Typography>
         </Card>
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          {tab === 0
-            ? pendingReports.map(renderPendingCard)
-            : tab === 4
+          {tab === 0 ? (
+            <>
+              {pendingReports.map(renderPendingCard)}
+              {referredCases.map(c => renderCaseCard(c, 'referred'))}
+              {dispatchedCases.map(c => renderCaseCard(c, 'dispatched'))}
+            </>
+          ) : tab === 4
             ? rejectedReports.map(renderRejectedCard)
             : officerCases.map(c => renderCaseCard(c, tabType))}
         </Box>
@@ -507,6 +590,94 @@ const IncomingPublicReportsPage = () => {
         <DialogActions>
           <Button onClick={() => setHistoryDialog({ open: false, caseItem: null, history: [] })}>Close</Button>
         </DialogActions>
+      </Dialog>
+
+      {/* === Review Dialog: commander report + evidence + finalize === */}
+      <Dialog open={reviewDialog.open}
+        onClose={() => !reviewDialog.finalizing && setReviewDialog({ open: false, caseItem: null, comment: '', finalizing: false })}
+        maxWidth="md" fullWidth>
+        {reviewDialog.caseItem && (
+          <>
+            <DialogTitle>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Case Review — {reviewDialog.caseItem.report_code}</span>
+                <Chip label={reviewDialog.caseItem.severity} size="small" />
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                {reviewDialog.caseItem.crime_type_text} · {reviewDialog.caseItem.district_name || ''} ·
+                Commander: {reviewDialog.caseItem.commander_name || '—'}
+              </Typography>
+            </DialogTitle>
+            <DialogContent dividers>
+              <Box sx={{ bgcolor: 'action.hover', p: 1.5, borderRadius: 1, borderLeft: '4px solid #16A34A', mb: 2 }}>
+                <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>
+                  Commander's investigation report
+                </Typography>
+                <Typography sx={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+                  {reviewDialog.caseItem.resolution_notes || '—'}
+                </Typography>
+              </Box>
+
+              <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
+                Evidence ({evidenceFor.items.length})
+              </Typography>
+              {evidenceFor.items.length === 0 ? (
+                <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 2 }}>No evidence files for this case.</Typography>
+              ) : (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mb: 2 }}>
+                  {evidenceFor.items.map(ev => (
+                    <Box key={ev.id}>
+                      {ev.file_type === 'image' && (
+                        <img src={`${UPLOAD_BASE}${ev.file_path}`} alt={ev.original_name || 'evidence'}
+                          style={{ width: '100%', maxHeight: 300, objectFit: 'contain', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                      )}
+                      {ev.file_type === 'video' && (
+                        <video src={`${UPLOAD_BASE}${ev.file_path}`} controls
+                          style={{ width: '100%', maxHeight: 300, borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)' }} />
+                      )}
+                      {ev.file_type === 'audio' && (
+                        <audio src={`${UPLOAD_BASE}${ev.file_path}`} controls style={{ width: '100%' }} />
+                      )}
+                      {ev.file_type === 'document' && (
+                        <Button size="small" variant="outlined" component="a" target="_blank"
+                          href={`${UPLOAD_BASE}${ev.file_path}`}>
+                          📄 {ev.original_name || 'Open document'}
+                        </Button>
+                      )}
+                      {ev.original_name && ev.file_type !== 'document' && (
+                        <Typography sx={{ fontSize: 10, color: 'text.secondary', mt: 0.3 }}>{ev.original_name}</Typography>
+                      )}
+                    </Box>
+                  ))}
+                </Box>
+              )}
+
+              <TextField
+                label="Closing note (optional — shared with the civilian)"
+                fullWidth multiline rows={2}
+                value={reviewDialog.comment}
+                onChange={(e) => setReviewDialog(prev => ({ ...prev, comment: e.target.value }))}
+              />
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2 }}>
+              <Button disabled={reviewDialog.finalizing}
+                onClick={() => setReviewDialog({ open: false, caseItem: null, comment: '', finalizing: false })}>
+                Cancel
+              </Button>
+              <Box sx={{ flex: 1 }} />
+              <Button variant="outlined" disabled={reviewDialog.finalizing}
+                startIcon={<CheckCircle />} sx={{ borderColor: '#16A34A', color: '#16A34A' }}
+                onClick={() => handleFinalize('resolved')}>
+                Mark Resolved
+              </Button>
+              <Button variant="contained" disabled={reviewDialog.finalizing}
+                startIcon={<Lock />} sx={{ bgcolor: '#374151' }}
+                onClick={() => handleFinalize('closed')}>
+                Transfer
+              </Button>
+            </DialogActions>
+          </>
+        )}
       </Dialog>
 
       {/* === Dispatch / Reassign Dialog === */}

@@ -1,5 +1,9 @@
 const { pool } = require('../config/database');
+const path = require('path');
 const bcrypt = require('bcryptjs');
+const { logActivity } = require('../middleware/activityLogger');
+const { getUploadedFiles } = require('../middleware/uploadHandler');
+const { saveEvidence } = require('./civilianController');
 
 // ===========================================================
 // Helpers
@@ -193,6 +197,13 @@ exports.dispatchToCommander = async (req, res) => {
       assignment_id: insertResult.insertId,
       deadline_minutes: deadlineMinutes,
     });
+
+    await logActivity({
+      req, actionType: is_reassignment ? 'report_reassigned' : 'report_dispatched', status: 'success',
+      description: `${is_reassignment ? 'Reassigned' : 'Dispatched'} report ${report.report_code || '#' + crime_report_id} to commander ${commander.full_name}`,
+      targetType: 'crime_report', targetId: crime_report_id, targetLabel: report.report_code || `#${crime_report_id}`,
+      details: { commander_id, commander_name: commander.full_name, deadline_minutes: deadlineMinutes },
+    });
   } catch (err) {
     console.error('dispatchToCommander error:', err);
     res.status(500).json({ success: false, message: 'Failed to dispatch: ' + err.message });
@@ -277,6 +288,12 @@ exports.acknowledgeAssignment = async (req, res) => {
       comment: 'Commander started investigation',
     });
 
+    await logActivity({
+      req, actionType: 'investigation_started', status: 'success',
+      description: `Commander ${req.user.full_name} started investigation on report #${rows[0].crime_report_id}`,
+      targetType: 'crime_report', targetId: rows[0].crime_report_id, targetLabel: `#${rows[0].crime_report_id}`,
+    });
+
     // Notify officer
     const io = req.app.get('io');
     if (io) {
@@ -322,62 +339,55 @@ exports.completeAssignment = async (req, res) => {
       [completion_notes || null, id]
     );
 
-    // ⭐ Set crime_report to resolved + notify civilian automatically
+    // ⭐ Submit for officer review (officer closes the case after reviewing)
     await pool.query(
       `UPDATE crime_reports 
-       SET status = 'resolved', resolved_at = NOW(), resolved_by = ?, resolution_notes = ?
+       SET status = 'pending_review', resolution_notes = ?
        WHERE id = ?`,
-      [req.user.id, completion_notes || 'Resolved by commander', assignment.crime_report_id]
+      [completion_notes || 'Report submitted by commander', assignment.crime_report_id]
     );
 
     await logCaseHistory({
       crime_report_id: assignment.crime_report_id,
       actor: req.user,
-      action_type: 'case_resolved',
+      action_type: 'report_submitted',
       from_status: 'in_progress',
-      to_status: 'resolved',
+      to_status: 'pending_review',
       comment: completion_notes,
     });
 
-    // Auto-notify civilian if linked
-    const [civilianLink] = await pool.query(
-      `SELECT id FROM civilian_reports WHERE crime_report_id = ?`,
-      [assignment.crime_report_id]
-    );
+    await logActivity({
+      req, actionType: 'case_report_submitted', status: 'success',
+      description: `Commander ${req.user.full_name} submitted investigation report for #${assignment.crime_report_id} (awaiting officer review)`,
+      targetType: 'crime_report', targetId: assignment.crime_report_id, targetLabel: `#${assignment.crime_report_id}`,
+      details: { completion_notes: completion_notes || null },
+    });
 
-    if (civilianLink.length > 0) {
-      const civilianId = civilianLink[0].id;
+    // Alert + live notification to the dispatching officer (NOT the civilian yet)
+    const officerId = assignment.dispatched_by_officer_id;
+    if (officerId) {
       await pool.query(
-        `UPDATE civilian_reports
-         SET status = 'resolved', resolved_at = NOW(),
-             feedback_satisfied = NULL, feedback_text = NULL, feedback_at = NULL
-         WHERE id = ?`,
-        [civilianId]
-      );
-      await pool.query(
-        `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
-         VALUES (?, 'police', ?, ?, ?)`,
-        [
-          civilianId, req.user.id, req.user.full_name,
-          `Mahadsanid! Arrintaada waa la xaliyay. Fadlan na sii feedback-kaaga.`,
-        ]
+        `INSERT INTO alerts (recipient_user_id, crime_report_id, message, alert_type, category, is_sent, sent_at)
+         VALUES (?, ?, ?, 'socket', 'pending_review', TRUE, NOW())`,
+        [officerId, assignment.crime_report_id,
+         `${req.user.full_name} submitted the investigation report for case #${assignment.crime_report_id}. Review and close the case.`]
       );
     }
 
     const io = req.app.get('io');
-    if (io) {
-      io.emit('commander_completed', {
+    if (io && officerId) {
+      io.to(`user_${officerId}`).emit('commander_report_submitted', {
         assignment_id: id,
         crime_report_id: assignment.crime_report_id,
-        officer_id: assignment.dispatched_by_officer_id,
+        officer_id: officerId,
         commander_name: req.user.full_name,
-        message: `${req.user.full_name} resolved case. Civilian has been notified.`,
+        message: `${req.user.full_name} submitted the investigation report. Review and close the case.`,
       });
     }
 
     res.json({
       success: true,
-      message: 'Case resolved. Civilian has been notified automatically.',
+      message: 'Report submitted to the officer for review.',
     });
   } catch (err) {
     console.error('completeAssignment error:', err);
@@ -443,9 +453,15 @@ exports.getOfficerCases = async (req, res) => {
     let statusFilter = '';
     const params = [req.user.id];
     if (status === 'investigating') {
-      statusFilter = `AND cr.status IN ('dispatched','in_progress')`;
+      statusFilter = `AND cr.status = 'in_progress'`;
+    } else if (status === 'dispatched') {
+      statusFilter = `AND cr.status = 'dispatched'`;
+    } else if (status === 'review') {
+      statusFilter = `AND cr.status = 'pending_review'`;
+    } else if (status === 'referred') {
+      statusFilter = `AND cr.status = 'open' AND ca.status = 'reassigned'`;
     } else if (status === 'resolved') {
-      statusFilter = `AND cr.status = 'resolved'`;
+      statusFilter = `AND cr.status IN ('resolved','closed')`;
     } else if (status === 'disputed') {
       statusFilter = `AND cr.status = 'disputed'`;
     }
@@ -453,14 +469,16 @@ exports.getOfficerCases = async (req, res) => {
     const [rows] = await pool.query(
       `SELECT 
         cr.id, cr.report_code, cr.crime_type_text, cr.description, cr.severity,
-        cr.status, cr.occurred_at, cr.resolved_at, cr.district_id,
-        cr.resolution_notes,
+        cr.status, cr.occurred_at, cr.resolved_at, cr.district_id, cr.resolution_notes,
         d.name as district_name,
         ca.id as assignment_id, ca.status as assignment_status,
         ca.completion_notes, ca.commander_id, ca.dispatched_at, ca.completed_at,
         commander.full_name as commander_name,
         commander.rank as commander_rank,
-        civ.id as civilian_id, civ.submission_code, civ.feedback_satisfied, civ.feedback_text
+        civ.id as civilian_id, civ.submission_code, civ.feedback_satisfied, civ.feedback_text,
+        (SELECT ch.comment FROM case_history ch
+         WHERE ch.crime_report_id = cr.id AND ch.action_type = 'referred_back'
+         ORDER BY ch.id DESC LIMIT 1) AS referback_comment
       FROM crime_reports cr
       JOIN commander_assignments ca ON ca.id = (
         SELECT ca2.id FROM commander_assignments ca2
@@ -531,6 +549,7 @@ exports.officerCloseCase = async (req, res) => {
   try {
     const { reportId } = req.params;
     const { comment } = req.body;
+    const outcome = req.body.outcome === 'resolved' ? 'resolved' : 'closed';
 
     const [rows] = await pool.query(`SELECT status FROM crime_reports WHERE id = ?`, [reportId]);
     if (rows.length === 0) {
@@ -538,34 +557,44 @@ exports.officerCloseCase = async (req, res) => {
     }
 
     await pool.query(
-      `UPDATE crime_reports SET status = 'closed', resolved_at = NOW() WHERE id = ?`,
-      [reportId]
+      `UPDATE crime_reports SET status = ?, resolved_at = NOW(), resolved_by = ? WHERE id = ?`,
+      [outcome, req.user.id, reportId]
     );
 
     await logCaseHistory({
       crime_report_id: parseInt(reportId),
       actor: req.user,
-      action_type: 'officer_closed',
+      action_type: outcome === 'resolved' ? 'officer_resolved' : 'officer_closed',
       from_status: rows[0].status,
-      to_status: 'closed',
-      comment: comment || 'Officer closed case after dispute review',
+      to_status: outcome,
+      comment: comment || `Officer reviewed and ${outcome} the case`,
     });
 
-    // Update civilian record + message
+    await logActivity({
+      req, actionType: outcome === 'resolved' ? 'case_resolved' : 'case_closed', status: 'success',
+      description: `${req.user.full_name} reviewed and ${outcome} case #${reportId}`,
+      targetType: 'crime_report', targetId: parseInt(reportId), targetLabel: `#${reportId}`,
+      details: { comment: comment || null },
+    });
+
+    // Update civilian record + feedback message
     const [civilianLink] = await pool.query(
       `SELECT id FROM civilian_reports WHERE crime_report_id = ?`,
       [reportId]
     );
     if (civilianLink.length > 0) {
       await pool.query(
-        `UPDATE civilian_reports SET status = 'resolved' WHERE id = ?`,
+        `UPDATE civilian_reports
+         SET status = 'resolved', resolved_at = NOW(),
+             feedback_satisfied = NULL, feedback_text = NULL, feedback_at = NULL
+         WHERE id = ?`,
         [civilianLink[0].id]
       );
       await pool.query(
         `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
          VALUES (?, 'police', ?, ?, ?)`,
         [civilianLink[0].id, req.user.id, req.user.full_name,
-          `Officer ayaa go'aankii ka soo saaray dacwadaada: ${comment || 'Case closed.'}`]
+          `Mahadsanid! Kiiskaaga waa la baadhay waana la xaliyay${outcome === 'closed' ? ' oo la gudbiyay' : ''}.${comment ? ` Faahfaahin: ${comment}` : ''} Fadlan na sii feedback-kaaga.`]
       );
     }
 
@@ -573,6 +602,128 @@ exports.officerCloseCase = async (req, res) => {
   } catch (err) {
     console.error('officerCloseCase error:', err);
     res.status(500).json({ success: false, message: 'Failed to close.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/cases/:reportId/evidence
+// Commander uploads field evidence (photos/video/audio/docs)
+// ===========================================================
+exports.addCaseEvidence = async (req, res) => {
+  try {
+    const { reportId } = req.params;
+
+    // Commander must hold the active assignment for this case
+    const [rows] = await pool.query(
+      `SELECT ca.*, cr.report_code FROM commander_assignments ca
+       JOIN crime_reports cr ON cr.id = ca.crime_report_id
+       WHERE ca.crime_report_id = ? AND ca.commander_id = ?
+         AND ca.status IN ('dispatched','acknowledged','in_progress')
+       ORDER BY ca.id DESC LIMIT 1`,
+      [reportId, req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(403).json({ success: false, message: 'No active assignment for this case.' });
+    }
+    const assignment = rows[0];
+
+    const files = getUploadedFiles(req);
+    if (files.length === 0) {
+      return res.status(400).json({ success: false, message: 'No files uploaded.' });
+    }
+
+    await saveEvidence({
+      files,
+      crimeReportId: parseInt(reportId),
+      uploadedByUserId: req.user.id,
+    });
+
+    await logCaseHistory({
+      crime_report_id: parseInt(reportId),
+      actor: req.user,
+      action_type: 'evidence_added',
+      from_status: null,
+      to_status: null,
+      comment: `Commander added ${files.length} evidence file(s)`,
+    });
+
+    await logActivity({
+      req, actionType: 'evidence_added', status: 'success',
+      description: `Commander ${req.user.full_name} added ${files.length} evidence file(s) to case ${assignment.report_code || '#' + reportId}`,
+      targetType: 'crime_report', targetId: parseInt(reportId), targetLabel: assignment.report_code || `#${reportId}`,
+      details: { count: files.length },
+    });
+
+    // Notify the dispatching officer
+    const officerId = assignment.dispatched_by_officer_id;
+    const io = req.app.get('io');
+    if (io && officerId) {
+      io.to(`user_${officerId}`).emit('case_evidence_added', {
+        crime_report_id: parseInt(reportId),
+        officer_id: officerId,
+        commander_name: req.user.full_name,
+        count: files.length,
+        message: `${req.user.full_name} added ${files.length} evidence file(s) to case ${assignment.report_code || '#' + reportId}.`,
+      });
+    }
+
+    res.json({ success: true, message: `${files.length} evidence file(s) uploaded.` });
+  } catch (err) {
+    console.error('addCaseEvidence error:', err);
+    res.status(500).json({ success: false, message: 'Failed to upload evidence.' });
+  }
+};
+
+// ===========================================================
+// DELETE /api/commander/cases/:reportId/evidence/:evidenceId
+// Commander removes a previously uploaded evidence file
+// ===========================================================
+exports.deleteCaseEvidence = async (req, res) => {
+  try {
+    const { reportId, evidenceId } = req.params;
+
+    // Commander must hold the active assignment for this case
+    const [rows] = await pool.query(
+      `SELECT ca.id FROM commander_assignments ca
+       WHERE ca.crime_report_id = ? AND ca.commander_id = ?
+         AND ca.status IN ('dispatched','acknowledged','in_progress')
+       ORDER BY ca.id DESC LIMIT 1`,
+      [reportId, req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(403).json({ success: false, message: 'No active assignment for this case.' });
+    }
+
+    const [evRows] = await pool.query(
+      `SELECT id, file_path FROM report_evidence WHERE id = ? AND crime_report_id = ?`,
+      [evidenceId, reportId]
+    );
+    if (evRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Evidence not found for this case.' });
+    }
+
+    await pool.query(`DELETE FROM report_evidence WHERE id = ?`, [evidenceId]);
+
+    // Remove the file from disk (best-effort)
+    try {
+      const fs = require('fs');
+      const filePath = path.join(__dirname, '..', evRows[0].file_path.replace(/^\//, ''));
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch (_) {}
+
+    await logCaseHistory({
+      crime_report_id: parseInt(reportId),
+      actor: req.user,
+      action_type: 'evidence_removed',
+      from_status: null,
+      to_status: null,
+      comment: 'Commander removed an evidence file',
+    });
+
+    res.json({ success: true, message: 'Evidence removed.' });
+  } catch (err) {
+    console.error('deleteCaseEvidence error:', err);
+    res.status(500).json({ success: false, message: 'Failed to remove evidence.' });
   }
 };
 
@@ -828,6 +979,13 @@ exports.referBackAssignment = async (req, res) => {
       to_status: 'open',
       comment: reason || 'Referred back by commander',
       metadata: { assignment_id: id },
+    });
+
+    await logActivity({
+      req, actionType: 'referred_back', status: 'success',
+      description: `Commander ${req.user.full_name} referred report #${a.crime_report_id} back to open`,
+      targetType: 'crime_report', targetId: a.crime_report_id, targetLabel: `#${a.crime_report_id}`,
+      details: { reason: reason || null },
     });
 
     const io = req.app.get('io');
