@@ -81,8 +81,9 @@ exports.submitReport = async (req, res) => {
       });
     }
 
-    const allowedSeverities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
-    const sev = allowedSeverities.includes(severity) ? severity : 'MEDIUM';
+    // === AI keyword prediction decides the severity (client value ignored) ===
+    const prediction = analysisService.predictSeverityFromText(crime_type, description);
+    const sev = prediction.level || 'MEDIUM';
 
     // === Generate code ===
     const code = await generateSubmissionCode();
@@ -117,25 +118,52 @@ exports.submitReport = async (req, res) => {
       [result.insertId]
     );
 
-    // === Real-time alert ===
+    // === Real-time alerts (severity = AI prediction) ===
+    const aiLevel = sev;
+
     const io = req.app.get('io');
     if (io) {
       const payload = {
         submission_code: code,
         severity: sev,
+        ai_level: aiLevel,
         crime_type,
         district_id,
-        message: (sev === 'CRITICAL' || sev === 'HIGH')
-          ? `🚨 ${sev}: ${crime_type} reported by civilian (${code})`
+        message: aiLevel === 'CRITICAL'
+          ? `🚨 AI CRITICAL: ${crime_type} (${code})${prediction.matched.length ? ` — matched: ${prediction.matched.slice(0, 4).join(', ')}` : ''}`
           : `New public report: ${crime_type} (${code})`,
       };
-      if (sev === 'CRITICAL' || sev === 'HIGH') {
-        io.to('admins').emit('civilian_critical_alert', payload);
-      } else {
-        io.to('admins').emit('civilian_new_report', payload);
+
+      if (aiLevel === 'CRITICAL') {
+        // Severe danger detected → immediate alarm to BOTH admins and district officers
+        io.to('admins').emit('critical_alert', payload);
+        io.to(`district_${district_id}`).emit('critical_alert', payload);
       }
-      // Notify officers in that district so their Incoming badge updates live
+      // Incoming badge for the district officers (all levels)
       io.to(`district_${district_id}`).emit('civilian_new_report', payload);
+    }
+
+    // Persist CRITICAL alerts for admins + district officers
+    if (aiLevel === 'CRITICAL') {
+      try {
+        const [recips] = await pool.query(
+          `SELECT id FROM users
+           WHERE role IN ('admin','super_admin')
+              OR (role = 'officer' AND district_id = ?)`,
+          [district_id]
+        );
+        if (recips.length > 0) {
+          const msg = `🚨 AI flagged civilian report ${code} as CRITICAL (${crime_type})${prediction.matched.length ? ` — keywords: ${prediction.matched.slice(0, 5).join(', ')}` : ''}`;
+          const values = recips.map(u => [u.id, msg, 'socket', 'critical', district_id, true]);
+          await pool.query(
+            `INSERT INTO alerts (recipient_user_id, message, alert_type, category, district_id, is_sent, sent_at)
+             VALUES ${values.map(() => '(?, ?, ?, ?, ?, ?, NOW())').join(', ')}`,
+            values.flat()
+          );
+        }
+      } catch (e) {
+        console.warn('[ai-predict] alert persist failed:', e.message);
+      }
     }
 
     await saveEvidence({ files: uploadedFiles, civilianReportId: result.insertId });
@@ -145,7 +173,7 @@ exports.submitReport = async (req, res) => {
       actorName: 'Civilian (public)', actorRole: 'civilian',
       description: `Civilian submitted report: ${crime_type} (${code})`,
       targetType: 'civilian_report', targetId: result.insertId, targetLabel: code,
-      details: { severity: sev, district_id },
+      details: { severity: sev, ai_level: aiLevel, ai_matched: prediction.matched, district_id },
     });
 
     res.status(201).json({
@@ -173,7 +201,7 @@ exports.trackStatus = async (req, res) => {
       `SELECT
         cr.submission_code, cr.crime_type, cr.description, cr.severity,
         cr.status, cr.created_at, cr.resolved_at,
-        cr.feedback_satisfied, cr.feedback_text,
+        cr.feedback_satisfied, cr.feedback_rating, cr.feedback_text,
         crs.status AS case_status,
         d.name AS district_name
       FROM civilian_reports cr
@@ -218,12 +246,13 @@ exports.trackStatus = async (req, res) => {
 exports.submitFeedback = async (req, res) => {
   try {
     const { code } = req.params;
-    const { satisfied, text } = req.body;
+    const { rating, text } = req.body;
+    const stars = parseInt(rating, 10);
 
-    if (typeof satisfied !== 'boolean') {
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
       return res.status(400).json({
         success: false,
-        message: 'satisfied (true/false) is required.',
+        message: 'rating (1-5) is required.',
       });
     }
 
@@ -245,13 +274,12 @@ exports.submitFeedback = async (req, res) => {
       });
     }
 
-    // Update feedback
-    const newStatus = satisfied ? 'resolved' : 'disputed';
+    // Update feedback (5-star rating + optional message)
     await pool.query(
       `UPDATE civilian_reports
-       SET feedback_satisfied = ?, feedback_text = ?, feedback_at = NOW(), status = ?
+       SET feedback_rating = ?, feedback_text = ?, feedback_at = NOW()
        WHERE id = ?`,
-      [satisfied, text || null, newStatus, report.id]
+      [stars, text || null, report.id]
     );
 
     // Add feedback message
@@ -260,56 +288,41 @@ exports.submitFeedback = async (req, res) => {
        VALUES (?, 'civilian', 'You', ?)`,
       [
         report.id,
-        satisfied
-          ? `👍 Satisfied with resolution${text ? `: ${text}` : ''}`
-          : `👎 Issue still exists${text ? `: ${text}` : ''}`,
+        `${'⭐'.repeat(stars)} (${stars}/5)${text ? ` — ${text}` : ''}`,
       ]
     );
 
-    // On dispute: propagate to the linked crime_report so it surfaces in the
-    // officer "Disputed" tab, and record an audit-trail entry (actor = civilian).
-    if (!satisfied && report.crime_report_id) {
-      try {
-        await pool.query(
-          `UPDATE crime_reports SET status = 'disputed' WHERE id = ?`,
-          [report.crime_report_id]
-        );
-      } catch (e) {
-        console.warn('[dispute] crime_reports status update failed:', e.message);
-      }
-
+    // Low ratings (1-2★) are logged in the case audit trail and flagged to admins
+    if (stars <= 2 && report.crime_report_id) {
       try {
         await pool.query(
           `INSERT INTO case_history (
             crime_report_id, actor_user_id, actor_full_name, actor_role,
             action_type, from_status, to_status, comment, metadata
-          ) VALUES (?, NULL, ?, 'civilian', 'civilian_disputed', 'resolved', 'disputed', ?, ?)`,
+          ) VALUES (?, NULL, ?, 'civilian', 'civilian_low_rating', NULL, NULL, ?, ?)`,
           [
             report.crime_report_id,
             'Civilian',
-            text || 'No reason given',
-            JSON.stringify({ submission_code: code }),
+            `${stars}/5${text ? ` — ${text}` : ''}`,
+            JSON.stringify({ submission_code: code, rating: stars }),
           ]
         );
       } catch (e) {
-        console.warn('[dispute] case_history log failed:', e.message);
+        console.warn('[feedback] case_history log failed:', e.message);
       }
     }
 
-    // Alert admins if disputed
     const io = req.app.get('io');
-    if (!satisfied && io) {
+    if (stars <= 2 && io) {
       io.to('admins').emit('civilian_dispute', {
         submission_code: code,
-        message: `Civilian disputed resolution of ${code}: ${text || 'No reason given'}`,
+        message: `Civilian rated ${code} only ${stars}/5${text ? `: ${text}` : ''}`,
       });
     }
 
     res.json({
       success: true,
-      message: satisfied
-        ? 'Mahadsanid! Feedback-kaaga waa la helay.'
-        : 'Feedback-kaaga waa la helay. Police-ku dib ayuu u eegi doona arrintan.',
+      message: 'Mahadsanid! Feedback-kaaga waa la helay.',
     });
   } catch (err) {
     console.error('submitFeedback error:', err);

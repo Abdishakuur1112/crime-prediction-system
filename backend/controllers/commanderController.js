@@ -1052,6 +1052,20 @@ exports.getCommanderPerformance = async (req, res) => {
       (byCmd[a.commander_id] = byCmd[a.commander_id] || []).push(a);
     }
 
+    // Civilian star ratings (feedback) per commander
+    const [ratings] = await pool.query(
+      `SELECT ca.commander_id,
+              ROUND(AVG(civ.feedback_rating), 1) AS avg_rating,
+              COUNT(civ.feedback_rating) AS rating_count
+       FROM commander_assignments ca
+       JOIN civilian_reports civ ON civ.crime_report_id = ca.crime_report_id
+       WHERE ca.commander_id IN (?) AND civ.feedback_rating IS NOT NULL
+       GROUP BY ca.commander_id`,
+      [ids]
+    );
+    const ratingByCmd = {};
+    for (const r of ratings) ratingByCmd[r.commander_id] = r;
+
     const avg = (arr) => arr.length
       ? Math.round((arr.reduce((s, x) => s + x, 0) / arr.length) * 10) / 10
       : null;
@@ -1101,6 +1115,8 @@ exports.getCommanderPerformance = async (req, res) => {
         active: active.length,
         avg_response_min: avg(respVals),
         avg_resolution_min: avg(resVals),
+        avg_rating: ratingByCmd[c.id] ? Number(ratingByCmd[c.id].avg_rating) : null,
+        rating_count: ratingByCmd[c.id] ? Number(ratingByCmd[c.id].rating_count) : 0,
         overdue,
         on_time_rate,
         cases,

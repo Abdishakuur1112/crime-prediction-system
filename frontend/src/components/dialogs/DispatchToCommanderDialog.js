@@ -55,7 +55,7 @@ const DispatchToCommanderDialog = ({ open, onClose, report, onSuccess, isReassig
       // Not-yet-accepted civilian report: create the official record now, so
       // nothing is committed if the officer cancels before this point.
       if (report.civilianReportId) {
-        const acc = await api.post(`/civilian-reports/${report.civilianReportId}/accept`, { severity: severityP });
+        const acc = await api.post(`/civilian-reports/${report.civilianReportId}/accept`, {});
         crimeReportId = acc.data.crime_report_id;
       }
       const res = await api.post('/commander/dispatch', {
@@ -101,24 +101,22 @@ const DispatchToCommanderDialog = ({ open, onClose, report, onSuccess, isReassig
               </Box>
             </Box>
 
-            <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-              <InputLabel>Heerka Khatarta (officer)</InputLabel>
-              <Select
-                value={severityP}
-                label="Heerka Khatarta (officer)"
-                onChange={(e) => setSeverityP(e.target.value)}
-              >
-                {SEVERITY_OPTIONS.map(o => (
-                  <MenuItem key={o.p} value={o.p}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: o.color }} />
-                      <Typography sx={{ fontSize: 13, fontWeight: 600, color: o.color }}>{o.label}</Typography>
-                      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>· {o.desc}</Typography>
-                    </Box>
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+            <Box sx={{ mb: 2, p: 1.2, borderRadius: 1, bgcolor: 'action.hover',
+              display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+                🤖 Heerka khatarta (AI):
+              </Typography>
+              {(() => {
+                const o = SEVERITY_OPTIONS.find(x => x.p === severityP) || SEVERITY_OPTIONS[2];
+                return (
+                  <Chip size="small" label={`${o.p} · ${o.label}`}
+                    sx={{ bgcolor: o.color, color: '#fff', fontWeight: 700, fontSize: 11 }} />
+                );
+              })()}
+              <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+                · si toos ah ayaa loo go'aamiyay
+              </Typography>
+            </Box>
 
             {isReassignment && (
               <Alert severity="warning" sx={{ mb: 2 }} icon={<Warning />}>

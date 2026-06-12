@@ -545,6 +545,7 @@ function commanderCard(doc, c, y) {
     `Resolved: ${c.resolved}`,
     `On-time: ${c.on_time_rate == null ? '-' : c.on_time_rate + '%'}`,
     `Avg resolution: ${c.avg_resolution_min != null ? Math.round(c.avg_resolution_min) + ' min' : '-'}`,
+    `Civilian rating: ${c.avg_rating != null ? Number(c.avg_rating).toFixed(1) + '/5 (' + c.rating_count + ' review' + (c.rating_count === 1 ? '' : 's') + ')' : '-'}`,
     `Delays: ${c.overdue}`,
   ].join('       ');
   doc.fillColor(COLORS.dark).font('Helvetica-Bold').fontSize(9)

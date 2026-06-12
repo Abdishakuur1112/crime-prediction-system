@@ -77,9 +77,12 @@ const createReport = async (req, res) => {
         message: 'Required: latitude, longitude, description'
       });
     }
-    // Civilian-style intake: sector/severity/time are optional with defaults.
+    // Civilian-style intake: sector/time are optional with defaults.
     const finalSector = (sector && sector.trim()) ? sector.trim() : 'Not specified';
-    const finalSeverity = ['P1', 'P2', 'P3', 'P4'].includes(severity) ? severity : 'P3';
+    // === AI keyword prediction decides the security level (P1-P4) ===
+    const aiPrediction = analysisService.predictSeverityFromText(crime_type_text, description);
+    const AI_TO_P = { CRITICAL: 'P1', HIGH: 'P2', MEDIUM: 'P3', LOW: 'P4' };
+    const finalSeverity = AI_TO_P[aiPrediction.level] || 'P3';
     const finalOccurredAt = occurred_at || new Date();
 
     // Optional scene evidence (multer .fields: photo + evidence).

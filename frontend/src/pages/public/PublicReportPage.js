@@ -39,7 +39,6 @@ const PublicReportPage = () => {
     email: '',
     crime_type: '',
     description: '',
-    severity: 'MEDIUM',
     district_id: '',
     sector: '',
     latitude: 2.0469,

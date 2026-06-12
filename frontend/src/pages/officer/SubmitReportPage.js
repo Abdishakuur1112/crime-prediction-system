@@ -59,7 +59,6 @@ const SubmitReportPage = () => {
     latitude: '',
     longitude: '',
     description: '',
-    severity: 'P3',
     occurred_at: new Date().toISOString().slice(0, 16),
     commander_id: '',
     witnesses_count: 0,
@@ -119,7 +118,6 @@ const SubmitReportPage = () => {
       fd.append('latitude', form.latitude);
       fd.append('longitude', form.longitude);
       fd.append('description', form.description || '');
-      fd.append('severity', form.severity);
       fd.append('occurred_at', new Date().toISOString().slice(0, 19).replace('T', ' '));
       if (form.commander_id) fd.append('commander_id', form.commander_id);
       fd.append('witnesses_count', parseInt(form.witnesses_count) || 0);
@@ -213,23 +211,12 @@ const SubmitReportPage = () => {
             </Grid>
             <Grid item xs={12} md={6}>
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
-                Severity *
+                Security level
               </Typography>
-              <Box sx={{ display: 'flex', gap: 1 }}>
-                {[{ p: 'P1', l: 'Critical' }, { p: 'P2', l: 'High' }, { p: 'P3', l: 'Medium' }, { p: 'P4', l: 'Low' }].map(s => (
-                  <Box key={s.p} onClick={() => setForm({ ...form, severity: s.p })}
-                    sx={{
-                      flex: 1, cursor: 'pointer', textAlign: 'center', py: 0.9, borderRadius: 1.5,
-                      border: '1.5px solid',
-                      borderColor: form.severity === s.p ? severityColors[s.p].color : 'divider',
-                      bgcolor: form.severity === s.p ? severityColors[s.p].bg : 'transparent',
-                      color: form.severity === s.p ? severityColors[s.p].color : 'text.secondary',
-                      transition: 'all .15s',
-                    }}>
-                    <Typography sx={{ fontSize: 11, fontWeight: 700, lineHeight: 1.2 }}>{s.p}</Typography>
-                    <Typography sx={{ fontSize: 10, lineHeight: 1.2 }}>{s.l}</Typography>
-                  </Box>
-                ))}
+              <Box sx={{ py: 1, px: 1.5, borderRadius: 1.5, border: '1.5px dashed', borderColor: 'divider',
+                fontSize: 12, color: 'text.secondary' }}>
+                🤖 AI ayaa si toos ah u kala saaraysa (P1–P4) marka la gudbiyo — iyadoo eegaysa
+                nooca dembiga iyo sharaxaada.
               </Box>
             </Grid>
           </Grid>

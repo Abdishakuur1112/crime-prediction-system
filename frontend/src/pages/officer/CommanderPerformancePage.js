@@ -188,6 +188,7 @@ const CommanderPerformancePage = () => {
                 <TableCell align="center">Avg resolution</TableCell>
                 <TableCell align="center">Overdue</TableCell>
                 <TableCell align="center">On-time</TableCell>
+                <TableCell align="center">Civilian rating</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -238,11 +239,21 @@ const CommanderPerformancePage = () => {
                           </Box>
                         )}
                       </TableCell>
+                      <TableCell align="center">
+                        {c.avg_rating != null ? (
+                          <span style={{ whiteSpace: 'nowrap' }}>
+                            ⭐ {Number(c.avg_rating).toFixed(1)}
+                            <span style={{ fontSize: 10, color: '#64748B' }}> ({c.rating_count})</span>
+                          </span>
+                        ) : (
+                          <span style={{ color: '#94A3B8' }}>—</span>
+                        )}
+                      </TableCell>
                     </TableRow>
 
                     {/* Per-case detail */}
                     <TableRow>
-                      <TableCell colSpan={11} sx={{ p: 0, borderBottom: open ? undefined : 'none' }}>
+                      <TableCell colSpan={12} sx={{ p: 0, borderBottom: open ? undefined : 'none' }}>
                         <Collapse in={open} timeout="auto" unmountOnExit>
                           <Box sx={{ p: 2, bgcolor: '#F8FAFC' }}>
                             <Typography sx={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'text.secondary', mb: 1 }}>
@@ -300,7 +311,7 @@ const CommanderPerformancePage = () => {
                 );
               })}
               {rows.length === 0 && (
-                <TableRow><TableCell colSpan={11} align="center" sx={{ py: 5, color: 'text.secondary' }}>
+                <TableRow><TableCell colSpan={12} align="center" sx={{ py: 5, color: 'text.secondary' }}>
                   <AccessTime sx={{ fontSize: 32, opacity: 0.3, display: 'block', mx: 'auto', mb: 1 }} />
                   No commanders found.
                 </TableCell></TableRow>

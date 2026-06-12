@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import {
   Box, Paper, Typography, Chip, Button, TextField, Alert, CircularProgress,
-  Divider, Avatar,
-} from '@mui/material';
+  Divider, Avatar, Rating } from '@mui/material';
 import {
   CheckCircle, AccessTime, HourglassEmpty, AssignmentTurnedIn,
   ThumbUp, ThumbDown, Send, Search, Shield, ContentCopy,
@@ -32,6 +31,7 @@ const TrackStatusPage = () => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [feedbackText, setFeedbackText] = useState('');
+  const [ratingValue, setRatingValue] = useState(0);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
   const justSubmitted = location.state?.just_submitted;
@@ -65,13 +65,13 @@ const TrackStatusPage = () => {
     }
   };
 
-  const handleFeedback = async (satisfied) => {
+  const handleFeedback = async () => {
     setSubmittingFeedback(true);
     try {
       const res = await fetch(`${API_URL}/public/feedback/${paramCode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ satisfied, text: feedbackText }),
+        body: JSON.stringify({ rating: ratingValue, text: feedbackText }),
       });
       const json = await res.json();
       if (json.success) {
@@ -240,43 +240,53 @@ const TrackStatusPage = () => {
             </Paper>
 
             {/* Feedback (only if resolved without prior feedback) */}
-            {data.report.status === 'resolved' && data.report.feedback_satisfied === null && (
+            {data.report.status === 'resolved' && data.report.feedback_rating == null && data.report.feedback_satisfied === null && (
               <Paper sx={{ p: 3, mb: 2, border: `2px solid ${SPF_GOLD}` }}>
                 <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 1 }}>
-                  Shaqada ma la qabtay?
+                  Qiimee adeegga — Rate our service
                 </Typography>
-                <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 2 }}>
-                  Booliska ayaa case-kaaga muujiyay inay xaleeyeen. Adigu ma waafaqsantahay?
+                <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 1.5 }}>
+                  Booliska ayaa case-kaaga xaliyay. Immisa xiddigood ayaad siinaysaa shaqada la qabtay?
+                </Typography>
+                <Box sx={{ display: 'flex', justifyContent: 'center', mb: 0.5 }}>
+                  <Rating
+                    value={ratingValue}
+                    onChange={(e, v) => setRatingValue(v || 0)}
+                    size="large"
+                  />
+                </Box>
+                <Typography sx={{ textAlign: 'center', fontSize: 11, color: 'text.secondary', mb: 2 }}>
+                  {ratingValue === 0 ? 'Xiddigaha taabo' :
+                    ['', 'Aad u liita', 'Liita', 'Dhexdhexaad', 'Wanaagsan', 'Aad u wanaagsan'][ratingValue]}
                 </Typography>
                 <TextField
                   fullWidth size="small" multiline rows={2} sx={{ mb: 2 }}
-                  placeholder="Talo dheeri ah (ikhtiyaari)..."
+                  placeholder="Fariin feedback ah (ikhtiyaari)..."
                   value={feedbackText}
                   onChange={(e) => setFeedbackText(e.target.value)}
                 />
-                <Box sx={{ display: 'flex', gap: 1 }}>
-                  <Button
-                    fullWidth variant="contained" startIcon={<ThumbUp />}
-                    onClick={() => handleFeedback(true)}
-                    disabled={submittingFeedback}
-                    sx={{ bgcolor: '#16A34A', '&:hover': { bgcolor: '#15803D' } }}
-                  >
-                    Haa, La Xaliyay
-                  </Button>
-                  <Button
-                    fullWidth variant="contained" startIcon={<ThumbDown />}
-                    onClick={() => handleFeedback(false)}
-                    disabled={submittingFeedback}
-                    sx={{ bgcolor: '#DC2626', '&:hover': { bgcolor: '#B91C1C' } }}
-                  >
-                    Maya, Caqabad
-                  </Button>
-                </Box>
+                <Button
+                  fullWidth variant="contained"
+                  onClick={handleFeedback}
+                  disabled={submittingFeedback || ratingValue === 0}
+                  sx={{ bgcolor: SPF_NAVY }}
+                >
+                  Submit Feedback
+                </Button>
               </Paper>
             )}
 
             {/* Feedback shown */}
-            {data.report.feedback_satisfied !== null && (
+            {data.report.feedback_rating != null && (
+              <Alert severity="success" sx={{ mb: 2 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                  Mahadsanid feedback-kaaga!
+                  <Rating value={Number(data.report.feedback_rating)} readOnly size="small" />
+                  ({data.report.feedback_rating}/5)
+                </Box>
+              </Alert>
+            )}
+            {data.report.feedback_rating == null && data.report.feedback_satisfied !== null && (
               <Alert severity={data.report.feedback_satisfied ? 'success' : 'warning'} sx={{ mb: 2 }}>
                 {data.report.feedback_satisfied
                   ? 'Mahadsanid feedback-kaaga. Case-kaaga waa la xidhay.'
