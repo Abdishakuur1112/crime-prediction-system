@@ -98,6 +98,18 @@ const ReportsPage = () => {
     setViewDialog({ open: true, report });
     setCaseHistory([]);
     setEvidenceList([]);
+
+    // Rejected civilian submissions have no official crime_report id →
+    // skip the history/evidence lookups (they'd 404). Show the civilian's
+    // own photo from _raw instead.
+    if (report._kind === 'rejected_civilian') {
+      setHistoryLoading(false);
+      if (report._raw?.photo_path) {
+        setEvidenceList([{ id: 'civ-photo', file_type: 'image', file_path: report._raw.photo_path, original_name: 'Civilian photo' }]);
+      }
+      return;
+    }
+
     setHistoryLoading(true);
     try {
       const res = await commanderAPI.caseHistory(report.id);
@@ -214,6 +226,30 @@ const ReportsPage = () => {
     return `${Math.floor(diff / 86400)}d ago`;
   };
 
+  // v71: merge official reports + rejected civilian submissions into ONE list.
+  // Rejected civilian reports are mapped into the same shape as crime reports.
+  const mergedReports = [
+    ...allReports.map(r => ({ ...r, _kind: 'official' })),
+    ...rejectedCivilian.map(r => ({
+      _kind: 'rejected_civilian',
+      id: `civ-${r.id}`,
+      report_code: r.submission_code,
+      source_code: null,
+      severity: r.severity,
+      crime_type_name: r.crime_type,
+      district_name: r.district_name || '—',
+      sector: r.sector,
+      reported_by_name: r.full_name || 'Civilian',
+      description: r.description,
+      latitude: r.latitude,
+      longitude: r.longitude,
+      occurred_at: r.created_at,
+      status: 'rejected',
+      source: 'civilian',
+      _raw: r,
+    })),
+  ].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+
   if (loading) {
     return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}><CircularProgress /></Box>;
   }
@@ -300,7 +336,9 @@ const ReportsPage = () => {
           <Card>
             <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
               <Typography sx={{ fontSize: 14, fontWeight: 500 }}>All reports</Typography>
-              <Typography variant="caption" color="text.secondary">Full lifecycle · pending → investigating → resolved</Typography>
+              <Typography variant="caption" color="text.secondary">
+                Full lifecycle · pending → investigating → resolved · transferred · rejected
+              </Typography>
             </Box>
             <TableContainer>
               <Table size="small">
@@ -317,7 +355,7 @@ const ReportsPage = () => {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {allReports.map(r => (
+                  {mergedReports.map(r => (
                     <TableRow key={r.id} sx={{ '&:hover': { bgcolor: 'action.hover' } }}>
                       <TableCell className="mono" sx={{ fontSize: 11 }}>
                         {r.report_code}
@@ -326,8 +364,8 @@ const ReportsPage = () => {
                         )}
                       </TableCell>
                       <TableCell><Chip label={r.severity} size="small" sx={{
-                        bgcolor: severityColors[r.severity].bg,
-                        color: severityColors[r.severity].color,
+                        bgcolor: (severityColors[r.severity] || { bg: '#F1F5F9' }).bg,
+                        color: (severityColors[r.severity] || { color: '#475569' }).color,
                         fontWeight: 500, fontSize: 10, height: 20,
                       }} /></TableCell>
                       <TableCell sx={{ fontSize: 12 }}>{r.crime_type_name}</TableCell>
@@ -347,57 +385,12 @@ const ReportsPage = () => {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {allReports.length === 0 && (
+                  {mergedReports.length === 0 && (
                     <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>No reports yet.</TableCell></TableRow>
                   )}
                 </TableBody>
               </Table>
             </TableContainer>
-          </Card>
-
-          {/* Rejected civilian reports */}
-          <Card sx={{ mt: 2 }}>
-            <Box sx={{ p: 2, borderBottom: '1px solid rgba(0,0,0,0.08)' }}>
-              <Typography sx={{ fontSize: 14, fontWeight: 500 }}>Rejected civilian reports</Typography>
-              <Typography variant="caption" color="text.secondary">
-                Civilian submissions reviewed and rejected ({rejectedCivilian.length})
-              </Typography>
-            </Box>
-            {rejectedCivilian.length === 0 ? (
-              <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary' }}>
-                <Typography sx={{ fontSize: 13 }}>No rejected reports.</Typography>
-              </Box>
-            ) : (
-              <TableContainer>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>CODE</TableCell>
-                      <TableCell>TYPE</TableCell>
-                      <TableCell>SEVERITY</TableCell>
-                      <TableCell>DISTRICT</TableCell>
-                      <TableCell>DATE</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {rejectedCivilian.map(r => (
-                      <TableRow key={r.id} hover>
-                        <TableCell className="mono" sx={{ fontSize: 11 }}>{r.submission_code}</TableCell>
-                        <TableCell sx={{ fontSize: 12 }}>{r.crime_type}</TableCell>
-                        <TableCell>
-                          <Chip label={r.severity} size="small"
-                            sx={{ bgcolor: '#F1F5F9', color: '#475569', fontWeight: 600, fontSize: 10 }} />
-                        </TableCell>
-                        <TableCell sx={{ fontSize: 12 }}>{r.district_name || '—'}</TableCell>
-                        <TableCell sx={{ fontSize: 11, color: 'text.secondary' }}>
-                          {r.created_at ? new Date(r.created_at).toLocaleString('en-GB') : '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            )}
           </Card>
         </Box>
       )}
@@ -783,7 +776,16 @@ const ReportsPage = () => {
               <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mt: 2, mb: 1 }}>
                 Case lifecycle
               </Typography>
-              {historyLoading ? (
+              {viewDialog.report._kind === 'rejected_civilian' ? (
+                <Box sx={{ p: 1.5, borderRadius: 1, bgcolor: 'rgba(153,27,27,0.06)' }}>
+                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#991B1B' }}>
+                    Warbixintan civilian-ka waa la diiday (rejected)
+                  </Typography>
+                  <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.3 }}>
+                    Lama abuurin diiwaan rasmi ah (crime report). Kaliya waa la eegay oo la diiday.
+                  </Typography>
+                </Box>
+              ) : historyLoading ? (
                 <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}><CircularProgress size={20} /></Box>
               ) : (() => {
                 const events = [

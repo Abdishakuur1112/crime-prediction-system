@@ -460,14 +460,67 @@ exports.getSystemStats = async (req, res) => {
       `SELECT COUNT(*) as count FROM activity_logs WHERE created_at >= NOW() - INTERVAL 24 HOUR`
     );
 
+    // v74: latest 7 activity log entries for the overview feed
+    const recentActivityFeed = await safeQuery(
+      `SELECT id, user_full_name, user_role, action_type, action_description, status, created_at
+       FROM activity_logs
+       ORDER BY created_at DESC
+       LIMIT 7`
+    ) || [];
+
     res.json({
       success: true,
       users: userCounts,
       reports,
       activity_24h: (recentActivity && recentActivity[0]?.count) || 0,
+      recent_activity: recentActivityFeed,
     });
   } catch (err) {
     console.error('getSystemStats error:', err);
     res.status(500).json({ success: false, message: 'Failed to load stats.' });
+  }
+};
+
+// ===========================================================
+// GET /api/super-admin/next-service-id?role=officer  (v75)
+// Auto-generate the next Service ID for a role.
+//   super_admin → SUPER-###   admin → ADMIN-###
+//   commander   → CMD-###     officer → SPF-####
+// Uses MAX existing number per prefix, +1, zero-padded.
+// ===========================================================
+exports.nextServiceId = async (req, res) => {
+  try {
+    const role = req.query.role;
+    const CONFIG = {
+      super_admin: { prefix: 'SUPER-', pad: 3 },
+      admin:       { prefix: 'ADMIN-', pad: 3 },
+      commander:   { prefix: 'CMD-',   pad: 3 },
+      officer:     { prefix: 'SPF-',   pad: 4 },
+    };
+    const cfg = CONFIG[role];
+    if (!cfg) {
+      return res.status(400).json({ success: false, message: 'Invalid role.' });
+    }
+
+    // Find the highest existing numeric suffix for this prefix
+    const [rows] = await pool.query(
+      `SELECT service_id FROM users WHERE service_id LIKE ?`,
+      [`${cfg.prefix}%`]
+    );
+
+    let max = 0;
+    for (const r of rows) {
+      const m = String(r.service_id).match(new RegExp(`^${cfg.prefix}(\\d+)$`));
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > max) max = n;
+      }
+    }
+
+    const next = String(max + 1).padStart(cfg.pad, '0');
+    res.json({ success: true, service_id: `${cfg.prefix}${next}` });
+  } catch (err) {
+    console.error('nextServiceId error:', err);
+    res.status(500).json({ success: false, message: 'Failed to generate service ID.' });
   }
 };

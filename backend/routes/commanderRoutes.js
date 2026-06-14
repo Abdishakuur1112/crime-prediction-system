@@ -11,6 +11,7 @@ router.get('/available-commanders/:districtId', cc.getAvailableCommanders);
 router.post('/dispatch', cc.dispatchToCommander);
 router.get('/officer-cases', cc.getOfficerCases);
 router.post('/cases/:reportId/officer-close', cc.officerCloseCase);
+router.post('/cases/:reportId/request-evidence', cc.officerRequestMoreEvidence);
 router.post('/cases/:reportId/remind', cc.remindCommander);
 
 // Officer — manage commanders in own district
@@ -19,6 +20,8 @@ router.post('/district-commanders', requireRoles('officer', 'admin', 'super_admi
 router.delete('/district-commanders/:id', requireRoles('officer', 'admin', 'super_admin'), cc.deleteDistrictCommander);
 router.post('/district-commanders/:id/reset-password', requireRoles('officer', 'admin', 'super_admin'), cc.resetDistrictCommanderPassword);
 router.get('/team-performance', requireRoles('officer', 'admin'), cc.getCommanderPerformance);
+router.get('/officer-performance', requireRoles('admin', 'super_admin'), cc.getOfficerPerformance);
+router.get('/officer-performance/pdf', requireRoles('admin', 'super_admin'), cc.officerPerformancePdf);
 
 // Case history (audit trail) — accessible to officer/admin/super_admin
 router.get('/case-history/:reportId', cc.getCaseHistory);

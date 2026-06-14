@@ -25,5 +25,6 @@ router.delete('/users/:id', requireRole(['super_admin', 'admin']), superAdminCon
 
 // System stats — super_admin only
 router.get('/stats', requireRole('super_admin'), superAdminController.getSystemStats);
+router.get('/next-service-id', requireRole(['super_admin', 'admin']), superAdminController.nextServiceId);
 
 module.exports = router;

@@ -78,18 +78,6 @@ const SystemOverviewPage = () => {
           <StatCard icon={<People />} label="Total users" value={totalUsers}
             color="#1B3A6B" sub={`${activeNow} active in last 30min`} />
         </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard icon={<Description />} label="Total reports" value={stats.reports.total || 0}
-            color="#3B5F9C" sub={`${stats.reports.today || 0} today`} />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard icon={<CheckCircle />} label="Resolved" value={stats.reports.resolved || 0}
-            color="#16A34A" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard icon={<History />} label="Activity (24h)" value={stats.activity_24h}
-            color="#C9A961" sub="Audit log entries" />
-        </Grid>
       </Grid>
 
       {/* User breakdown by role */}
@@ -132,49 +120,53 @@ const SystemOverviewPage = () => {
         </Grid>
       </Card>
 
-      {/* Reports breakdown */}
-      <Card sx={{ p: 3 }}>
-        <Typography sx={{ fontSize: 12, letterSpacing: 1.5, textTransform: 'uppercase', color: 'text.secondary', mb: 2 }}>
-          Reports Status
+      {/* Recent Activity Feed (v74) */}
+      <Card sx={{ p: 3, mt: 3 }}>
+        <Typography sx={{ fontSize: 12, letterSpacing: 1.5, textTransform: 'uppercase', color: 'text.secondary', mb: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
+          <History sx={{ fontSize: 16 }} /> Recent Activity
         </Typography>
-        <Grid container spacing={2}>
-          <Grid item xs={6} md={3}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <HourglassBottom sx={{ color: '#D97706' }} />
-              <Box>
-                <Typography variant="h5" sx={{ fontWeight: 600 }}>{stats.reports.pending || 0}</Typography>
-                <Typography sx={{ fontSize: 10, color: 'text.secondary' }}>Pending</Typography>
-              </Box>
-            </Box>
-          </Grid>
-          <Grid item xs={6} md={3}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <Person sx={{ color: '#1E3A8A' }} />
-              <Box>
-                <Typography variant="h5" sx={{ fontWeight: 600 }}>{stats.reports.in_progress || 0}</Typography>
-                <Typography sx={{ fontSize: 10, color: 'text.secondary' }}>In Progress</Typography>
-              </Box>
-            </Box>
-          </Grid>
-          <Grid item xs={6} md={3}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <CheckCircle sx={{ color: '#16A34A' }} />
-              <Box>
-                <Typography variant="h5" sx={{ fontWeight: 600 }}>{stats.reports.resolved || 0}</Typography>
-                <Typography sx={{ fontSize: 10, color: 'text.secondary' }}>Resolved</Typography>
-              </Box>
-            </Box>
-          </Grid>
-          <Grid item xs={6} md={3}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <Description sx={{ color: '#C9A961' }} />
-              <Box>
-                <Typography variant="h5" sx={{ fontWeight: 600 }}>{stats.reports.today || 0}</Typography>
-                <Typography sx={{ fontSize: 10, color: 'text.secondary' }}>Today</Typography>
-              </Box>
-            </Box>
-          </Grid>
-        </Grid>
+        {(!stats.recent_activity || stats.recent_activity.length === 0) ? (
+          <Typography sx={{ fontSize: 13, color: 'text.secondary', py: 2, textAlign: 'center' }}>
+            Wali dhaqdhaqaaq lama diiwaangelin.
+          </Typography>
+        ) : (
+          <Box>
+            {stats.recent_activity.map((a, i) => {
+              const isLast = i === stats.recent_activity.length - 1;
+              const failed = a.status === 'failure';
+              return (
+                <Box key={a.id} sx={{ display: 'flex', gap: 1.5, pb: isLast ? 0 : 2 }}>
+                  {/* dot + line */}
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', pt: 0.4 }}>
+                    <Box sx={{
+                      width: 9, height: 9, borderRadius: '50%',
+                      bgcolor: failed ? '#DC2626' : '#16A34A', flexShrink: 0,
+                    }} />
+                    {!isLast && <Box sx={{ width: 2, flexGrow: 1, minHeight: 22, bgcolor: 'divider', mt: 0.5 }} />}
+                  </Box>
+                  {/* content */}
+                  <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.3 }}>
+                      {a.action_description || a.action_type}
+                    </Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.3, flexWrap: 'wrap' }}>
+                      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+                        {a.user_full_name || 'System'}
+                        {a.user_role ? ` · ${a.user_role}` : ''}
+                      </Typography>
+                      <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+                        · {new Date(a.created_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      </Typography>
+                      {failed && (
+                        <Chip label="failed" size="small" sx={{ bgcolor: '#FEE2E2', color: '#991B1B', fontSize: 9, height: 16 }} />
+                      )}
+                    </Box>
+                  </Box>
+                </Box>
+              );
+            })}
+          </Box>
+        )}
       </Card>
     </Box>
   );

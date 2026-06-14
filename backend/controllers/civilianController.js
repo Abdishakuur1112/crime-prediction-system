@@ -74,7 +74,12 @@ exports.submitReport = async (req, res) => {
     }
 
     // === Validation ===
-    if (!full_name || !phone || !email || !crime_type || !description || !district_id || !latitude || !longitude) {
+    // For logged-in civilians, identity comes from the account (email optional there).
+    const isLoggedInCivilian = !!req.civilian?.id;
+    const missingIdentity = isLoggedInCivilian
+      ? false
+      : (!full_name || !phone || !email);
+    if (missingIdentity || !crime_type || !description || !district_id || !latitude || !longitude) {
       return res.status(400).json({
         success: false,
         message: 'All required fields must be provided (name, phone, email, crime type, description, district, location).',
@@ -93,16 +98,42 @@ exports.submitReport = async (req, res) => {
     const firstImage = uploadedFiles.find(f => classifyFile(f) === 'image');
     const photoPath = firstImage ? `/uploads/civilian/${firstImage.filename}` : null;
 
+    // === Link to logged-in civilian account (v63) — NULL if anonymous ===
+    const civilianUserId = req.civilian?.id || null;
+
+    // === v64: for logged-in civilians, trust the ACCOUNT identity (read-only),
+    // not the client-sent name/phone/email (which are locked in the UI). ===
+    let safeName = full_name;
+    let safePhone = phone;
+    let safeEmail = email;
+    if (civilianUserId) {
+      try {
+        const [acct] = await pool.query(
+          'SELECT full_name, phone, email FROM civilian_users WHERE id = ?',
+          [civilianUserId]
+        );
+        if (acct.length > 0) {
+          safeName = acct[0].full_name || full_name;
+          safePhone = acct[0].phone || phone;
+          safeEmail = acct[0].email || email;
+        }
+      } catch (e) {
+        console.warn('[submit] account identity lookup failed:', e.message);
+      }
+    }
+
     // === Insert ===
     const [result] = await pool.query(
       `INSERT INTO civilian_reports (
+        civilian_user_id,
         submission_code, full_name, phone, email,
         ip_address, user_agent,
         crime_type, description, severity,
         district_id, sector, latitude, longitude, photo_path
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        code, full_name, phone, email,
+        civilianUserId,
+        code, safeName, safePhone, safeEmail,
         req.ip || req.connection?.remoteAddress || null,
         req.headers?.['user-agent'] || null,
         crime_type, description, sev,
@@ -229,10 +260,55 @@ exports.trackStatus = async (req, res) => {
       [code]
     );
 
+    // ===== v69: build a simple milestone timeline for the civilian =====
+    // Stages: submitted → dispatched → investigating → closed (resolved/transferred)
+    const civStatus = (report.status || '').toLowerCase();
+    const order = ['pending', 'dispatched', 'investigating', 'closed'];
+    const stageOf = (s) => {
+      if (s.includes('resolv') || s.includes('officer_closed') || s.includes('closed') || s.includes('reject')) return 3;
+      if (s.includes('investigat') || s.includes('progress')) return 2;
+      if (s.includes('dispatch') || s.includes('assign')) return 1;
+      return 0; // pending
+    };
+    const currentStage = stageOf(civStatus);
+    const isRejected = civStatus.includes('reject');
+    const isTransferred = civStatus.includes('officer_closed') || (civStatus.includes('closed') && !civStatus.includes('resolv'));
+
+    // Pull real timestamps from case_history when available
+    let history = [];
+    try {
+      const [h] = await pool.query(
+        `SELECT action_type, to_status, created_at
+         FROM case_history
+         WHERE crime_report_id = (SELECT crime_report_id FROM civilian_reports WHERE submission_code = ?)
+         ORDER BY created_at ASC`,
+        [code]
+      );
+      history = h;
+    } catch (e) { /* case_history optional */ }
+
+    const finalLabel = isRejected ? 'La diiday'
+      : isTransferred ? 'La wareejiyay'
+      : 'La xalliyay';
+
+    const timeline = [
+      { key: 'submitted', label: 'Warbixinta waa la gudbiyay', at: report.created_at, stage: 0 },
+      { key: 'dispatched', label: 'Loo diray Taliye (Commander)', at: null, stage: 1 },
+      { key: 'investigating', label: 'Baaritaan socda', at: null, stage: 2 },
+      { key: 'closed', label: finalLabel, at: report.resolved_at, stage: 3 },
+    ].map(step => ({
+      ...step,
+      done: step.stage < currentStage || (step.stage === currentStage && currentStage === 3),
+      current: step.stage === currentStage && currentStage < 3,
+      rejected: step.stage === 3 && isRejected,
+    }));
+
     res.json({
       success: true,
       report,
       messages,
+      timeline,
+      history,
     });
   } catch (err) {
     console.error('trackStatus error:', err);
@@ -267,10 +343,11 @@ exports.submitFeedback = async (req, res) => {
 
     const report = rows[0];
 
-    if (report.status !== 'resolved') {
+    const allowedFeedbackStatuses = ['resolved', 'officer_closed'];
+    if (!allowedFeedbackStatuses.includes(report.status)) {
       return res.status(400).json({
         success: false,
-        message: 'Feedback can only be provided after the case is resolved.',
+        message: 'Feedback waxaa la bixin karaa kaliya marka kiiska la dhammeeyo.',
       });
     }
 
@@ -319,6 +396,14 @@ exports.submitFeedback = async (req, res) => {
         message: `Civilian rated ${code} only ${stars}/5${text ? `: ${text}` : ''}`,
       });
     }
+
+    await logActivity({
+      req, actionType: 'civilian_feedback', status: 'success',
+      description: `Civilian-ku wuxuu siiyay feedback ${stars}/5 kiiska ${code}`,
+      targetType: 'civilian_report', targetId: report.id || null, targetLabel: code,
+      actorId: null, actorName: 'Civilian', actorRole: 'civilian',
+      details: { submission_code: code, rating: stars },
+    });
 
     res.json({
       success: true,
@@ -664,5 +749,37 @@ exports.getCivilianPII = async (req, res) => {
   } catch (err) {
     console.error('getCivilianPII error:', err);
     res.status(500).json({ success: false, message: 'Failed to load PII.' });
+  }
+};
+// ===========================================================
+// GET /api/public/civilian/my-reports  (v63 — protected by civilianAuth)
+// Returns reports linked to the logged-in civilian (civilian_user_id)
+// ===========================================================
+exports.myReports = async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, submission_code, crime_type, description, severity, status,
+              sector, latitude, longitude, photo_path, created_at, resolved_at
+       FROM civilian_reports
+       WHERE civilian_user_id = ?
+       ORDER BY created_at DESC`,
+      [req.civilian.id]
+    );
+
+    // Summary counts for dashboard cards
+    const summary = { total: rows.length, pending: 0, accepted: 0, transferred: 0, resolved: 0, rejected: 0 };
+    rows.forEach(r => {
+      const s = (r.status || '').toLowerCase();
+      if (s.includes('pend')) summary.pending += 1;
+      else if (s.includes('resolv')) summary.resolved += 1;
+      else if (s.includes('reject')) summary.rejected += 1;
+      else if (s.includes('officer_closed') || s.includes('closed') || s.includes('transfer') || s.includes('refer')) summary.transferred += 1;
+      else if (s.includes('dispatch') || s.includes('assign') || s.includes('investigat') || s.includes('progress') || s.includes('accept')) summary.accepted += 1;
+    });
+
+    return res.json({ success: true, reports: rows, summary });
+  } catch (err) {
+    console.error('civilian myReports error:', err);
+    return res.status(500).json({ success: false, message: 'Khalad ayaa dhacay markii la soo qaadayay warbixinnada.' });
   }
 };

@@ -3,6 +3,7 @@ import {
   Box, Card, Typography, Table, TableHead, TableBody, TableRow, TableCell,
   TableContainer, Chip, IconButton, TextField, InputAdornment, CircularProgress,
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Grid, Divider,
+  Select, MenuItem, FormControl, InputLabel, Stack,
 } from '@mui/material';
 import {
   People, Search, Refresh, Visibility, Phone, Email, LocationOn, PhotoCamera, Place,
@@ -21,8 +22,10 @@ const sevColor = {
 const statusColor = {
   pending: { bg: '#FEF9C3', color: '#854D0E', label: 'Pending' },
   assigned: { bg: '#E0E7FF', color: '#3730A3', label: 'Assigned' },
+  dispatched: { bg: '#E0F2FE', color: '#075985', label: 'Dispatched' },
   investigating: { bg: '#DBEAFE', color: '#1E40AF', label: 'Investigating' },
   resolved: { bg: '#DCFCE7', color: '#166534', label: 'Resolved' },
+  officer_closed: { bg: '#EDE9FE', color: '#5B21B6', label: 'Transferred' },
   disputed: { bg: '#FEE2E2', color: '#991B1B', label: 'Disputed' },
   rejected: { bg: '#F1F5F9', color: '#475569', label: 'Rejected' },
 };
@@ -31,6 +34,8 @@ const CivilianRegistryPage = () => {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [districtFilter, setDistrictFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [selected, setSelected] = useState(null);
   const [evidenceList, setEvidenceList] = useState([]);
 
@@ -61,21 +66,31 @@ const CivilianRegistryPage = () => {
   const counts = useMemo(() => ({
     total: rows.length,
     pending: rows.filter(r => r.status === 'pending').length,
-    investigating: rows.filter(r => r.status === 'investigating' || r.status === 'assigned').length,
+    investigating: rows.filter(r => ['investigating', 'assigned', 'dispatched'].includes(r.status)).length,
     resolved: rows.filter(r => r.status === 'resolved').length,
   }), [rows]);
 
+  // Unique districts present in the data (for the dropdown)
+  const districtOptions = useMemo(() => {
+    const set = new Set(rows.map(r => r.district_name).filter(Boolean));
+    return Array.from(set).sort();
+  }, [rows]);
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    if (!q) return rows;
-    return rows.filter(r =>
-      (r.full_name || '').toLowerCase().includes(q) ||
-      (r.phone || '').toLowerCase().includes(q) ||
-      (r.email || '').toLowerCase().includes(q) ||
-      (r.submission_code || '').toLowerCase().includes(q) ||
-      (r.crime_type || '').toLowerCase().includes(q)
-    );
-  }, [rows, search]);
+    return rows.filter(r => {
+      const matchesSearch = !q || (
+        (r.full_name || '').toLowerCase().includes(q) ||
+        (r.phone || '').toLowerCase().includes(q) ||
+        (r.email || '').toLowerCase().includes(q) ||
+        (r.submission_code || '').toLowerCase().includes(q) ||
+        (r.crime_type || '').toLowerCase().includes(q)
+      );
+      const matchesDistrict = districtFilter === 'all' || r.district_name === districtFilter;
+      const matchesStatus = statusFilter === 'all' || (r.status || '') === statusFilter;
+      return matchesSearch && matchesDistrict && matchesStatus;
+    });
+  }, [rows, search, districtFilter, statusFilter]);
 
   const stat = [
     { label: 'Total civilians', value: counts.total, color: '#1E3A8A' },
@@ -110,13 +125,34 @@ const CivilianRegistryPage = () => {
         ))}
       </Box>
 
-      {/* Search */}
-      <TextField
-        fullWidth size="small" placeholder="Search by name, phone, email, code, crime type…"
-        value={search} onChange={(e) => setSearch(e.target.value)}
-        sx={{ mb: 2 }}
-        InputProps={{ startAdornment: <InputAdornment position="start"><Search /></InputAdornment> }}
-      />
+      {/* Search + filters */}
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
+        <TextField
+          fullWidth size="small" placeholder="Search by name, phone, email, code, crime type…"
+          value={search} onChange={(e) => setSearch(e.target.value)}
+          InputProps={{ startAdornment: <InputAdornment position="start"><Search /></InputAdornment> }}
+        />
+        <FormControl size="small" sx={{ minWidth: 180 }}>
+          <InputLabel>Dagmada</InputLabel>
+          <Select label="Dagmada" value={districtFilter} onChange={(e) => setDistrictFilter(e.target.value)}>
+            <MenuItem value="all">Dhammaan dagmooyinka</MenuItem>
+            {districtOptions.map(d => <MenuItem key={d} value={d}>{d}</MenuItem>)}
+          </Select>
+        </FormControl>
+        <FormControl size="small" sx={{ minWidth: 180 }}>
+          <InputLabel>Xaaladda</InputLabel>
+          <Select label="Xaaladda" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <MenuItem value="all">Dhammaan xaaladaha</MenuItem>
+            <MenuItem value="pending">Pending</MenuItem>
+            <MenuItem value="assigned">Assigned</MenuItem>
+            <MenuItem value="dispatched">Dispatched</MenuItem>
+            <MenuItem value="investigating">Investigating</MenuItem>
+            <MenuItem value="resolved">Resolved</MenuItem>
+            <MenuItem value="officer_closed">Officer closed (Transferred)</MenuItem>
+            <MenuItem value="rejected">Rejected</MenuItem>
+          </Select>
+        </FormControl>
+      </Stack>
 
       <Card>
         {loading ? (

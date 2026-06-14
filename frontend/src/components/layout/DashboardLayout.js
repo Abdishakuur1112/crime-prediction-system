@@ -12,8 +12,8 @@ import {
 import {
   Dashboard, Description, Map, NotificationsActive, Psychology,
   People, Settings, LightMode, DarkMode, Notifications, Logout,
-  Speed,
-  AddCircle, Forum, Campaign, Inbox, Shield, AdminPanelSettings, History,
+  Speed, Assessment as AssessmentIcon,
+  AddCircle, Forum, Campaign, Inbox, Shield, AdminPanelSettings, History, ManageAccounts,
   Star, Groups, Inventory2,
 } from '@mui/icons-material';
 
@@ -27,6 +27,7 @@ const superAdminMenu = [
   { section: 'Super Admin', items: [
     { label: 'System Overview', icon: <Shield />, path: '/admin/system-overview' },
     { label: 'User Management', icon: <AdminPanelSettings />, path: '/admin/user-management' },
+    { label: 'Civilian Management', icon: <ManageAccounts />, path: '/admin/civilian-management' },
     { label: 'Activity Logs', icon: <History />, path: '/admin/activity-logs' },
   ]},
   { section: 'Communication', items: [
@@ -57,6 +58,7 @@ const adminMenu = [
     { label: 'Civilians', icon: <Groups />, path: '/admin/civilians' },
     { label: 'Evidence Archive', icon: <Inventory2 />, path: '/admin/evidence-archive' },
     { label: 'Commander Performance', icon: <Speed />, path: '/admin/commander-performance' },
+    { label: 'Officer Performance', icon: <AssessmentIcon />, path: '/admin/officer-performance' },
     { label: 'Settings', icon: <Settings />, path: '/admin/settings' },
   ]},
 ];

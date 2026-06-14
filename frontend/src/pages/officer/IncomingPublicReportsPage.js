@@ -15,6 +15,16 @@ import DispatchToCommanderDialog from '../../components/dialogs/DispatchToComman
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 const UPLOAD_BASE = API_URL.replace('/api', '');
 
+// Map AI/civilian severity (CRITICAL/HIGH/MEDIUM/LOW) → officer P1-P4.
+// Already-P values pass through. Default P3 only when truly unknown.
+const SEVERITY_TO_P = { CRITICAL: 'P1', HIGH: 'P2', MEDIUM: 'P3', LOW: 'P4' };
+const toPSeverity = (sev) => {
+  if (!sev) return 'P3';
+  const s = String(sev).toUpperCase();
+  if (['P1', 'P2', 'P3', 'P4'].includes(s)) return s;
+  return SEVERITY_TO_P[s] || 'P3';
+};
+
 const SEVERITY_COLORS = {
   CRITICAL: { bg: '#FEE2E2', color: '#991B1B' },
   HIGH: { bg: '#FED7AA', color: '#9A3412' },
@@ -91,6 +101,29 @@ const IncomingPublicReportsPage = () => {
     }
   };
 
+  const handleRequestEvidence = async () => {
+    const c = reviewDialog.caseItem;
+    if (!c) return;
+    const reason = (reviewDialog.comment || '').trim();
+    if (!reason) {
+      setFeedback({ severity: 'warning', text: 'Fadlan ku qor sababta (closing note) cadeynta dheeraadka ah ee aad u baahan tahay.' });
+      return;
+    }
+    setReviewDialog(prev => ({ ...prev, finalizing: true }));
+    try {
+      await api.post(`/commander/cases/${c.id}/request-evidence`, { reason });
+      setFeedback({
+        severity: 'success',
+        text: 'Codsiga cadeynta dheeraadka ah waa la diray taliyaha. Kiiska wuxuu ku noqday baaritaan.',
+      });
+      setReviewDialog({ open: false, caseItem: null, comment: '', finalizing: false });
+      fetchData();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: err.response?.data?.message || 'Failed to request more evidence.' });
+      setReviewDialog(prev => ({ ...prev, finalizing: false }));
+    }
+  };
+
   const fetchData = async () => {
     setLoading(true);
     try {
@@ -134,7 +167,7 @@ const IncomingPublicReportsPage = () => {
       report: {
         civilianReportId: report.id,
         report_code: report.submission_code,
-        severity: 'P3',
+        severity: toPSeverity(report.severity),
         district_id: report.district_id,
         crime_type: report.crime_type,
       },
@@ -653,7 +686,7 @@ const IncomingPublicReportsPage = () => {
               )}
 
               <TextField
-                label="Closing note (optional — shared with the civilian)"
+                label="Faallo / Sabab (la wadaago — Cadeyn Dheeraad Codso wuu u baahan yahay)"
                 fullWidth multiline rows={2}
                 value={reviewDialog.comment}
                 onChange={(e) => setReviewDialog(prev => ({ ...prev, comment: e.target.value }))}
@@ -665,6 +698,11 @@ const IncomingPublicReportsPage = () => {
                 Cancel
               </Button>
               <Box sx={{ flex: 1 }} />
+              <Button variant="outlined" disabled={reviewDialog.finalizing}
+                startIcon={<Replay />} sx={{ borderColor: '#D97706', color: '#D97706' }}
+                onClick={handleRequestEvidence}>
+                Cadeyn Dheeraad Codso
+              </Button>
               <Button variant="outlined" disabled={reviewDialog.finalizing}
                 startIcon={<CheckCircle />} sx={{ borderColor: '#16A34A', color: '#16A34A' }}
                 onClick={() => handleFinalize('resolved')}>

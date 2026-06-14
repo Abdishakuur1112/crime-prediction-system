@@ -64,6 +64,7 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/orders', ordersRoutes);
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
+app.use('/api/civilian-management', require('./routes/civilianManagementRoutes'));
 app.use('/api/civilian-reports', civilianRoutes);
 app.use('/api/commander', commanderRoutes);
 
@@ -71,13 +72,14 @@ app.use('/api/commander', commanderRoutes);
 // defines /analytics/* AND /predictions/* paths.
 // It runs `router.use(authenticate)` which would block public routes,
 // so it MUST come AFTER /api/public routes (already mounted above).
+app.use('/api/public/civilian', require('./routes/civilianAuthRoutes'));
 app.use('/api', analyticsRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
-
+require('dotenv').config();
 // ========== Socket.io ==========
 io.on('connection', (socket) => {
   console.log('Socket connected:', socket.id);

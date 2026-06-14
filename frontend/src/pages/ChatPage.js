@@ -7,7 +7,7 @@ import {
   Tooltip, Chip,
 } from '@mui/material';
 import {
-  Send, Forum, AdminPanelSettings, Person, Refresh,
+  Send, Forum, AdminPanelSettings, Person, Refresh, Shield, Star,
 } from '@mui/icons-material';
 
 // Deterministic avatar color from a name string
@@ -145,7 +145,6 @@ const ChatPage = () => {
           ) : (
             grouped.map((m) => {
               const isMe = m.user_id === user?.id;
-              const isAdmin = m.role === 'admin';
               return (
                 <Box key={m.id} sx={{
                   display: 'flex', mb: m.showHeader ? 1.5 : 0.4,
@@ -170,29 +169,30 @@ const ChatPage = () => {
                         <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
                           {isMe ? 'You' : m.full_name}
                         </Typography>
-                        {isAdmin ? (
-                          <Tooltip title="Administrator">
+                        {(() => {
+                          const role = m.role;
+                          let badge;
+                          if (role === 'super_admin') {
+                            badge = { label: 'Super Admin', icon: <Shield sx={{ fontSize: 11 }} />, bg: '#FEF3C7', color: '#92400E' };
+                          } else if (role === 'admin') {
+                            badge = { label: 'Admin', icon: <AdminPanelSettings sx={{ fontSize: 11 }} />, bg: '#FEF2F2', color: '#991B1B' };
+                          } else if (role === 'commander') {
+                            badge = { label: 'Commander', icon: <Star sx={{ fontSize: 11 }} />, bg: '#EDE9FE', color: '#5B21B6' };
+                          } else {
+                            badge = { label: m.district_name || 'Officer', icon: <Person sx={{ fontSize: 11 }} />, bg: '#F1F5F9', color: '#475569' };
+                          }
+                          return (
                             <Chip
-                              icon={<AdminPanelSettings sx={{ fontSize: 11 }} />}
-                              label="Admin" size="small"
+                              icon={badge.icon}
+                              label={badge.label} size="small"
                               sx={{
-                                bgcolor: '#FEF2F2', color: '#991B1B', fontSize: 9,
+                                bgcolor: badge.bg, color: badge.color, fontSize: 9,
                                 height: 16, fontWeight: 600,
-                                '& .MuiChip-icon': { color: '#991B1B', ml: 0.4 },
+                                '& .MuiChip-icon': { color: badge.color, ml: 0.4 },
                               }}
                             />
-                          </Tooltip>
-                        ) : (
-                          <Chip
-                            icon={<Person sx={{ fontSize: 11 }} />}
-                            label={m.district_name || 'Officer'} size="small"
-                            sx={{
-                              bgcolor: '#F1F5F9', color: '#475569', fontSize: 9,
-                              height: 16, fontWeight: 500,
-                              '& .MuiChip-icon': { color: '#475569', ml: 0.4 },
-                            }}
-                          />
-                        )}
+                          );
+                        })()}
                         <Typography sx={{ fontSize: 10, color: 'text.secondary' }}>
                           {formatTime(m.created_at)}
                         </Typography>

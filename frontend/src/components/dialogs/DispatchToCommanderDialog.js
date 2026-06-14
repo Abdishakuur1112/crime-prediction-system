@@ -15,6 +15,15 @@ const SEVERITY_OPTIONS = [
   { p: 'P4', label: 'LOW', desc: 'Minor / info only', color: '#16A34A' },
 ];
 
+// Accept either P1-P4 or CRITICAL/HIGH/MEDIUM/LOW and normalize to a P-value.
+const SEVERITY_WORD_TO_P = { CRITICAL: 'P1', HIGH: 'P2', MEDIUM: 'P3', LOW: 'P4' };
+const normalizeP = (sev) => {
+  if (!sev) return 'P3';
+  const s = String(sev).toUpperCase();
+  if (['P1', 'P2', 'P3', 'P4'].includes(s)) return s;
+  return SEVERITY_WORD_TO_P[s] || 'P3';
+};
+
 const DispatchToCommanderDialog = ({ open, onClose, report, onSuccess, isReassignment, previousAssignmentId }) => {
   const [commanders, setCommanders] = useState([]);
   const [selected, setSelected] = useState('');
@@ -28,7 +37,7 @@ const DispatchToCommanderDialog = ({ open, onClose, report, onSuccess, isReassig
     if (open && report?.district_id) {
       setLoading(true);
       setError(null);
-      setSeverityP(report?.severity || 'P3');
+      setSeverityP(normalizeP(report?.severity));
       api.get(`/commander/available-commanders/${report.district_id}`)
         .then(res => {
           setCommanders(res.data.commanders || []);
@@ -55,7 +64,9 @@ const DispatchToCommanderDialog = ({ open, onClose, report, onSuccess, isReassig
       // Not-yet-accepted civilian report: create the official record now, so
       // nothing is committed if the officer cancels before this point.
       if (report.civilianReportId) {
-        const acc = await api.post(`/civilian-reports/${report.civilianReportId}/accept`, {});
+        const acc = await api.post(`/civilian-reports/${report.civilianReportId}/accept`, {
+          severity: severityP, // pass the confirmed P-severity (defaults to AI value)
+        });
         crimeReportId = acc.data.crime_report_id;
       }
       const res = await api.post('/commander/dispatch', {

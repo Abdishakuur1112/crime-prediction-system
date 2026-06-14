@@ -154,9 +154,25 @@ exports.dispatchToCommander = async (req, res) => {
     // assessment (no-op if this report has no linked civilian report).
     const P_TO_HUMAN = { P1: 'CRITICAL', P2: 'HIGH', P3: 'MEDIUM', P4: 'LOW' };
     await pool.query(
-      `UPDATE civilian_reports SET severity = ? WHERE crime_report_id = ?`,
+      `UPDATE civilian_reports SET severity = ?, status = 'dispatched' WHERE crime_report_id = ?`,
       [P_TO_HUMAN[effectiveSeverity] || 'MEDIUM', crime_report_id]
     );
+
+    // v68: notify the civilian their case was dispatched to a commander
+    try {
+      const [cl] = await pool.query(
+        `SELECT id FROM civilian_reports WHERE crime_report_id = ?`,
+        [crime_report_id]
+      );
+      for (const link of cl) {
+        await pool.query(
+          `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
+           VALUES (?, 'police', ?, ?, ?)`,
+          [link.id, req.user.id, req.user.full_name,
+            'Kiiskaaga waxaa loo diray taliye (commander) si baaritaan loogu sameeyo.']
+        );
+      }
+    } catch (e) { console.warn('[dispatch] civilian notify failed:', e.message); }
 
     // On reassignment, retire the prior assignment so it stops appearing as the
     // active record (avoids duplicate rows in the officer cases list).
@@ -276,6 +292,12 @@ exports.acknowledgeAssignment = async (req, res) => {
     // ⭐ Set crime_report status to 'in_progress' (Under Investigation)
     await pool.query(
       `UPDATE crime_reports SET status = 'in_progress' WHERE id = ?`,
+      [rows[0].crime_report_id]
+    );
+
+    // v68: sync civilian-facing status → investigating
+    await pool.query(
+      `UPDATE civilian_reports SET status = 'investigating' WHERE crime_report_id = ?`,
       [rows[0].crime_report_id]
     );
 
@@ -583,18 +605,24 @@ exports.officerCloseCase = async (req, res) => {
       [reportId]
     );
     if (civilianLink.length > 0) {
+      // v68: civilian status follows the officer's final decision.
+      //   resolved → 'resolved'  (La xalliyay)
+      //   closed   → 'officer_closed' (La wareejiyay)
+      const civStatus = outcome === 'resolved' ? 'resolved' : 'officer_closed';
       await pool.query(
         `UPDATE civilian_reports
-         SET status = 'resolved', resolved_at = NOW(),
+         SET status = ?, resolved_at = NOW(),
              feedback_satisfied = NULL, feedback_text = NULL, feedback_at = NULL
          WHERE id = ?`,
-        [civilianLink[0].id]
+        [civStatus, civilianLink[0].id]
       );
+      const civMsg = outcome === 'resolved'
+        ? `Mahadsanid! Kiiskaaga waa la baadhay waana la xaliyay.${comment ? ` Faahfaahin: ${comment}` : ''} Fadlan na sii feedback-kaaga.`
+        : `Kiiskaaga waa la baadhay, waxaana loo gudbiyay (transfer) cid sare oo baaritaan u sii wadi doonta.${comment ? ` Faahfaahin: ${comment}` : ''} Fadlan na sii feedback-kaaga.`;
       await pool.query(
         `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
          VALUES (?, 'police', ?, ?, ?)`,
-        [civilianLink[0].id, req.user.id, req.user.full_name,
-          `Mahadsanid! Kiiskaaga waa la baadhay waana la xaliyay${outcome === 'closed' ? ' oo la gudbiyay' : ''}.${comment ? ` Faahfaahin: ${comment}` : ''} Fadlan na sii feedback-kaaga.`]
+        [civilianLink[0].id, req.user.id, req.user.full_name, civMsg]
       );
     }
 
@@ -602,6 +630,88 @@ exports.officerCloseCase = async (req, res) => {
   } catch (err) {
     console.error('officerCloseCase error:', err);
     res.status(500).json({ success: false, message: 'Failed to close.' });
+  }
+};
+
+// ===========================================================
+// POST /api/commander/cases/:reportId/request-evidence  (v70)
+// Officer review: cadeymihii ku filnayn → kiis dib ugu celi commander-ka
+// si uu cadeyn dheeraad u soo daro (kama dambays MA aha).
+// ===========================================================
+exports.officerRequestMoreEvidence = async (req, res) => {
+  try {
+    const { reportId } = req.params;
+    const { reason } = req.body;
+
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ success: false, message: 'Fadlan sharrax cadeynta dheeraadka ah ee loo baahan yahay.' });
+    }
+
+    const [rows] = await pool.query(`SELECT status FROM crime_reports WHERE id = ?`, [reportId]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+
+    // Send the case back to the commander: crime_report → in_progress,
+    // and reopen the related assignment so the commander can act again.
+    await pool.query(
+      `UPDATE crime_reports SET status = 'in_progress' WHERE id = ?`,
+      [reportId]
+    );
+    await pool.query(
+      `UPDATE commander_assignments
+       SET status = 'in_progress'
+       WHERE crime_report_id = ?
+         AND status IN ('completed', 'acknowledged', 'in_progress', 'dispatched')`,
+      [reportId]
+    );
+
+    await logCaseHistory({
+      crime_report_id: parseInt(reportId),
+      actor: req.user,
+      action_type: 'more_evidence_requested',
+      from_status: rows[0].status,
+      to_status: 'in_progress',
+      comment: `Officer requested more evidence: ${reason}`,
+    });
+
+    await logActivity({
+      req, actionType: 'more_evidence_requested', status: 'success',
+      description: `${req.user.full_name} requested more evidence on case #${reportId}`,
+      targetType: 'crime_report', targetId: parseInt(reportId), targetLabel: `#${reportId}`,
+      details: { reason },
+    });
+
+    // Notify the commander(s) assigned to this case (best-effort)
+    try {
+      const [assignedCommanders] = await pool.query(
+        `SELECT DISTINCT commander_id FROM commander_assignments WHERE crime_report_id = ?`,
+        [reportId]
+      );
+      for (const c of assignedCommanders) {
+        await pool.query(
+          `INSERT INTO alerts (recipient_user_id, crime_report_id, message, alert_type, category, is_sent, sent_at)
+           VALUES (?, ?, ?, 'socket', 'pending_review', TRUE, NOW())`,
+          [
+            c.commander_id,
+            parseInt(reportId),
+            `Sarkaalku wuxuu ka codsaday cadeyn dheeraad ah kiiska #${reportId}: ${reason}`,
+          ]
+        );
+      }
+    } catch (e) {
+      console.warn('[request-evidence] commander notify failed:', e.message);
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('case_evidence_requested', { crime_report_id: parseInt(reportId), officer: req.user.full_name });
+    }
+
+    res.json({ success: true, message: 'Codsiga cadeynta dheeraadka ah waa la diray. Kiiska wuxuu ku noqday baaritaan.' });
+  } catch (err) {
+    console.error('officerRequestMoreEvidence error:', err);
+    res.status(500).json({ success: false, message: 'Failed to request more evidence.' });
   }
 };
 
@@ -1127,5 +1237,343 @@ exports.getCommanderPerformance = async (req, res) => {
   } catch (err) {
     console.error('getCommanderPerformance error:', err);
     res.status(500).json({ success: false, message: 'Failed to load commander performance.' });
+  }
+};
+
+// ===========================================================
+// GET /api/commander/officer-performance  (v76)
+// Admin only. Per-officer summary + per-case audit trail.
+// Officer ownership = commander_assignments.dispatched_by_officer_id
+// (officer dispatches the case, then does the final review).
+// ===========================================================
+exports.getOfficerPerformance = async (req, res) => {
+  try {
+    const districtId = req.query.district_id;
+    const officerId = req.query.officer_id && /^\d+$/.test(String(req.query.officer_id))
+      ? req.query.officer_id : null;
+    const params = [];
+    let districtFilter = '';
+    if (officerId) {
+      districtFilter = 'AND u.id = ?';
+      params.push(officerId);
+    } else if (districtId && districtId !== 'all') {
+      districtFilter = 'AND u.district_id = ?';
+      params.push(districtId);
+    }
+
+    const [officers] = await pool.query(
+      `SELECT u.id, u.full_name, u.service_id, u.rank, u.district_id,
+              d.name AS district_name, u.is_active
+       FROM users u
+       LEFT JOIN districts d ON u.district_id = d.id
+       WHERE u.role = 'officer' ${districtFilter}
+       ORDER BY d.name, u.full_name`,
+      params
+    );
+
+    if (officers.length === 0) {
+      return res.json({ success: true, officers: [] });
+    }
+
+    const ids = officers.map(o => o.id);
+
+    // Cases each officer dispatched (their workload)
+    const [assignments] = await pool.query(
+      `SELECT ca.dispatched_by_officer_id AS officer_id,
+              ca.crime_report_id, ca.status, ca.severity_at_dispatch AS severity,
+              ca.dispatched_at, ca.acknowledged_at, ca.completed_at,
+              cr.report_code, cr.status AS report_status, cr.resolved_at,
+              TIMESTAMPDIFF(MINUTE, ca.dispatched_at, ca.completed_at) AS handling_min
+       FROM commander_assignments ca
+       LEFT JOIN crime_reports cr ON ca.crime_report_id = cr.id
+       WHERE ca.dispatched_by_officer_id IN (?)
+       ORDER BY ca.dispatched_at DESC`,
+      [ids]
+    );
+
+    // Audit trail (case_history) for those reports
+    const reportIds = [...new Set(assignments.map(a => a.crime_report_id).filter(Boolean))];
+    let historyByReport = {};
+    if (reportIds.length > 0) {
+      const [history] = await pool.query(
+        `SELECT crime_report_id, actor_full_name, actor_role, action_type,
+                from_status, to_status, comment, created_at
+         FROM case_history
+         WHERE crime_report_id IN (?)
+         ORDER BY created_at ASC`,
+        [reportIds]
+      );
+      for (const h of history) {
+        (historyByReport[h.crime_report_id] = historyByReport[h.crime_report_id] || []).push(h);
+      }
+    }
+
+    const byOfficer = {};
+    for (const a of assignments) {
+      (byOfficer[a.officer_id] = byOfficer[a.officer_id] || []).push(a);
+    }
+
+    // Dedupe: a report can have multiple assignments (reassignments).
+    // Keep one row per crime_report_id (the most recent dispatch).
+    for (const oid of Object.keys(byOfficer)) {
+      const seen = new Map();
+      for (const a of byOfficer[oid]) {
+        const key = a.crime_report_id;
+        if (!seen.has(key)) seen.set(key, a);
+      }
+      byOfficer[oid] = Array.from(seen.values());
+    }
+
+    const avg = (arr) => arr.length
+      ? Math.round((arr.reduce((s, x) => s + x, 0) / arr.length) * 10) / 10
+      : null;
+
+    const result = officers.map(o => {
+      const list = byOfficer[o.id] || [];
+      const resolved = list.filter(a => a.report_status === 'resolved');
+      const transferred = list.filter(a => a.report_status === 'closed');
+      const active = list.filter(a => ['open', 'dispatched', 'in_progress', 'pending_review'].includes(a.report_status));
+      const handleVals = list.filter(a => a.handling_min != null && a.handling_min >= 0).map(a => a.handling_min);
+
+      const resolution_rate = list.length
+        ? Math.round((resolved.length / list.length) * 100)
+        : null;
+
+      const cases = list.map(a => {
+        // Build per-case audit trail with duration between steps
+        const steps = (historyByReport[a.crime_report_id] || []).map((h, i, arr) => {
+          const prev = i > 0 ? arr[i - 1].created_at : null;
+          const dur = prev ? Math.round((new Date(h.created_at) - new Date(prev)) / 60000) : null;
+          return {
+            action_type: h.action_type,
+            actor: h.actor_full_name,
+            actor_role: h.actor_role,
+            from_status: h.from_status,
+            to_status: h.to_status,
+            comment: h.comment,
+            at: h.created_at,
+            duration_from_prev_min: dur,
+          };
+        });
+        return {
+          report_code: a.report_code,
+          severity: a.severity,
+          status: a.report_status,
+          dispatched_at: a.dispatched_at,
+          completed_at: a.completed_at,
+          resolved_at: a.resolved_at,
+          handling_min: a.handling_min,
+          trail: steps,
+        };
+      });
+
+      return {
+        id: o.id,
+        full_name: o.full_name,
+        service_id: o.service_id,
+        rank: o.rank,
+        district_id: o.district_id,
+        district_name: o.district_name,
+        is_active: o.is_active,
+        total_handled: list.length,
+        resolved: resolved.length,
+        transferred: transferred.length,
+        active: active.length,
+        avg_handling_min: avg(handleVals),
+        resolution_rate,
+        cases,
+      };
+    });
+
+    res.json({ success: true, officers: result });
+  } catch (err) {
+    console.error('getOfficerPerformance error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load officer performance.' });
+  }
+};
+
+// ===========================================================
+// GET /api/commander/officer-performance/pdf  (v77)
+// Admin only. Professional PDF: logo, district header,
+// clean action labels, skip officers with no cases,
+// optional ?officer_id=X for a single-officer report.
+// ===========================================================
+exports.officerPerformancePdf = async (req, res) => {
+  try {
+    const PDFDocument = require('pdfkit');
+    const fs = require('fs');
+    const LOGO_PATH = path.join(__dirname, '../assets/spf_logo.png');
+
+    // Reuse the same data-gathering as getOfficerPerformance
+    const fakeReq = {
+      query: { district_id: req.query.district || 'all', officer_id: req.query.officer_id },
+      user: req.user,
+    };
+    let payload = null;
+    const fakeRes = { json: (d) => { payload = d; }, status: () => fakeRes };
+    await exports.getOfficerPerformance(fakeReq, fakeRes);
+    let officers = (payload && payload.officers) || [];
+
+    // Skip officers with no handled cases (keeps the report focused)
+    officers = officers.filter(o => o.total_handled > 0);
+
+    // Resolve the district label for the header (if a single district filtered)
+    let districtLabel = 'All Districts';
+    if (req.query.officer_id && officers.length > 0) {
+      districtLabel = officers[0].district_name || '—';
+    } else if (req.query.district && req.query.district !== 'all') {
+      const [d] = await pool.query('SELECT name FROM districts WHERE id = ?', [req.query.district]);
+      districtLabel = d.length ? d[0].name : '—';
+    }
+
+    const COLORS = {
+      navy: '#103B70', gold: '#C9A961', dark: '#0f172a',
+      gray: '#64748b', light: '#f1f5f9', white: '#ffffff', line: '#e2e8f0',
+    };
+
+    const ACTION_LABELS = {
+      report_submitted: 'Report submitted',
+      investigation_started: 'Investigation started',
+      evidence_added: 'Evidence added',
+      evidence_removed: 'Evidence removed',
+      more_evidence_requested: 'More evidence requested',
+      referred_back: 'Referred back',
+      reassigned_to_commander: 'Reassigned to commander',
+      dispatched: 'Dispatched to commander',
+      case_resolved: 'Case resolved',
+      officer_resolved: 'Officer resolved',
+      officer_closed: 'Officer closed (transferred)',
+      civilian_disputed: 'Civilian disputed',
+      civilian_low_rating: 'Civilian low rating',
+    };
+    const STATUS_LABELS = {
+      resolved: 'Resolved', closed: 'Transferred', in_progress: 'Investigating',
+      dispatched: 'Dispatched', pending_review: 'Review', open: 'Open', disputed: 'Disputed',
+    };
+
+    const fmtMin = (m) => {
+      if (m == null) return '-';
+      const mins = Math.round(m);
+      if (mins < 60) return `${mins}m`;
+      return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+    };
+    const fmtDate = (d) => {
+      if (!d) return '-';
+      const x = new Date(d);
+      return x.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    };
+
+    const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="SPF-Officer-Performance-${new Date().toISOString().slice(0,10)}.pdf"`);
+    doc.pipe(res);
+
+    const PAGE_W = doc.page.width;
+    const M = 40;
+    const CW = PAGE_W - M * 2;
+
+    const drawHeader = () => {
+      doc.rect(0, 0, PAGE_W, 84).fill(COLORS.navy);
+      try {
+        if (fs.existsSync(LOGO_PATH)) doc.image(LOGO_PATH, M, 14, { fit: [56, 56] });
+      } catch { /* logo optional */ }
+      const tx = M + 66;
+      doc.fillColor(COLORS.white).font('Helvetica-Bold').fontSize(16).text('Somali Police Force', tx, 18);
+      doc.fillColor(COLORS.gold).font('Helvetica-Bold').fontSize(10).text('Officer Performance & Audit Trail', tx, 38);
+      doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8)
+        .text(`District: ${districtLabel}`, tx, 54)
+        .text(`Generated: ${new Date().toLocaleString('en-GB')}  -  By: ${req.user.full_name} (${req.user.service_id})`, tx, 65);
+      doc.fillColor('black');
+    };
+
+    drawHeader();
+    let y = 100;
+
+    const ensure = (need) => {
+      if (y + need > doc.page.height - 50) { doc.addPage(); y = 50; }
+    };
+
+    for (const o of officers) {
+      ensure(80);
+
+      // Officer summary card
+      doc.roundedRect(M, y, CW, 60, 4).fill(COLORS.light);
+      doc.fillColor(COLORS.navy).font('Helvetica-Bold').fontSize(12)
+        .text(`${o.full_name}`, M + 12, y + 9);
+      doc.fillColor(COLORS.gray).font('Helvetica').fontSize(8)
+        .text(`${o.service_id}  -  ${o.rank || 'Officer'}  -  ${o.district_name || '-'}`, M + 12, y + 26);
+
+      // Metrics row
+      const metrics = [
+        ['Handled', o.total_handled],
+        ['Resolved', o.resolved],
+        ['Transferred', o.transferred],
+        ['Active', o.active],
+        ['Resolution', `${o.resolution_rate ?? '-'}%`],
+        ['Avg handling', fmtMin(o.avg_handling_min)],
+      ];
+      let mx = M + 12;
+      const mw = (CW - 24) / metrics.length;
+      metrics.forEach(([label, val]) => {
+        doc.fillColor(COLORS.gray).font('Helvetica').fontSize(7).text(label.toUpperCase(), mx, y + 42);
+        doc.fillColor(COLORS.dark).font('Helvetica-Bold').fontSize(10).text(String(val), mx, y + 50);
+        mx += mw;
+      });
+      y += 70;
+
+      // Cases + audit trail
+      for (const c of o.cases) {
+        const trailH = 16 + c.trail.length * 12 + 8;
+        ensure(trailH);
+
+        const sevTxt = c.severity || '-';
+        const statTxt = STATUS_LABELS[(c.status || '').toLowerCase()] || c.status || '-';
+        doc.fillColor(COLORS.navy).font('Helvetica-Bold').fontSize(9.5)
+          .text(`${c.report_code}`, M + 8, y, { continued: true })
+          .fillColor(COLORS.gray).font('Helvetica').fontSize(8)
+          .text(`   ${sevTxt} · ${statTxt}   ·   handling time: ${fmtMin(c.handling_min)}`);
+        y += 15;
+
+        c.trail.forEach((s) => {
+          ensure(14);
+          const label = ACTION_LABELS[s.action_type] || s.action_type;
+          const dur = s.duration_from_prev_min != null ? `  (+${fmtMin(s.duration_from_prev_min)})` : '';
+          const toStat = s.to_status ? `  ->  ${STATUS_LABELS[s.to_status] || s.to_status}` : '';
+          doc.fillColor('#334155').font('Helvetica').fontSize(8)
+            .text(`${fmtDate(s.at)}   ${label}${toStat}${dur}`, M + 18, y, { width: CW - 130, continued: false });
+          if (s.actor) {
+            doc.fillColor('#94a3b8').fontSize(7.5).text(`[${s.actor}]`, M + CW - 110, y, { width: 110, align: 'right' });
+          }
+          y += 12;
+        });
+        y += 8;
+        doc.moveTo(M + 8, y - 4).lineTo(M + CW - 8, y - 4).strokeColor(COLORS.line).lineWidth(0.5).stroke();
+      }
+      y += 12;
+    }
+
+    if (officers.length === 0) {
+      doc.font('Helvetica').fontSize(11).fillColor(COLORS.gray)
+        .text('No officer activity for the selected scope.', M, 120);
+    }
+
+    // Footer page numbers
+    const range = doc.bufferedPageRange();
+    for (let i = 0; i < range.count; i++) {
+      doc.switchToPage(i);
+      doc.fillColor(COLORS.gray).font('Helvetica').fontSize(7)
+        .text(`Somali Police Force - Confidential  |  Page ${i + 1} of ${range.count}`,
+          M, doc.page.height - 30, { width: CW, align: 'center' });
+    }
+
+    await logActivity({
+      req, actionType: 'officer_performance_pdf', status: 'success',
+      description: `${req.user.full_name} exported officer performance PDF${req.query.officer_id ? ' (single officer)' : ''}`,
+    });
+
+    doc.end();
+  } catch (err) {
+    console.error('officerPerformancePdf error:', err);
+    if (!res.headersSent) res.status(500).json({ success: false, message: 'Failed to generate PDF.' });
   }
 };

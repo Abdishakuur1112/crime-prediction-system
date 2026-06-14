@@ -8,6 +8,7 @@ import LoginPage from './pages/auth/LoginPage';
 import DashboardLayout from './components/layout/DashboardLayout';
 import CommandCenter from './pages/admin/CommandCenter';
 import ReportsPage from './pages/admin/ReportsPage';
+import OfficerPerformancePage from './pages/admin/OfficerPerformancePage';
 import TacticalMapPage from './pages/admin/TacticalMapPage';
 import AIPredictionsPage from './pages/admin/AIPredictionsPage';
 import PersonnelPage from './pages/admin/PersonnelPage';
@@ -29,6 +30,7 @@ import SettingsPage from './pages/SettingsPage';
 import UserManagementPage from './pages/superadmin/UserManagementPage';
 import ActivityLogsPage from './pages/superadmin/ActivityLogsPage';
 import SystemOverviewPage from './pages/superadmin/SystemOverviewPage';
+import CivilianManagementPage from './pages/superadmin/CivilianManagementPage';
 
 // Commander pages
 import CommanderDashboard from './pages/commander/CommanderDashboard';
@@ -36,6 +38,19 @@ import CommanderDashboard from './pages/commander/CommanderDashboard';
 // Public pages (no auth)
 import PublicReportPage from './pages/public/PublicReportPage';
 import TrackStatusPage from './pages/public/TrackStatusPage';
+
+// Civilian account pages (v62 — public, no staff auth)
+import CivilianRegisterPage from './pages/public/CivilianRegisterPage';
+import CivilianVerifyPage from './pages/public/CivilianVerifyPage';
+import CivilianLoginPage from './pages/public/CivilianLoginPage';
+
+// Civilian portal (v63 — token-protected)
+import CivilianPrivateRoute from './components/civilian/CivilianPrivateRoute';
+import CivilianLayout from './components/civilian/CivilianLayout';
+import CivilianDashboardPage from './pages/public/CivilianDashboardPage';
+import CivilianMyReportsPage from './pages/public/CivilianMyReportsPage';
+import CivilianSettingsPage from './pages/public/CivilianSettingsPage';
+import CivilianReportDetailPage from './pages/public/CivilianReportDetailPage';
 
 const PrivateRoute = ({ children, adminOnly, superAdminOnly }) => {
   const { user, loading } = useAuth();
@@ -77,6 +92,23 @@ function App() {
             <Route path="/track" element={<TrackStatusPage />} />
             <Route path="/track/:code" element={<TrackStatusPage />} />
 
+            {/* Civilian accounts (v62) — public */}
+            <Route path="/civilian/register" element={<CivilianRegisterPage />} />
+            <Route path="/civilian/verify" element={<CivilianVerifyPage />} />
+            <Route path="/civilian/login" element={<CivilianLoginPage />} />
+
+            {/* Civilian portal (v63) — token-protected, app-style layout */}
+            <Route
+              path="/civilian"
+              element={<CivilianPrivateRoute><CivilianLayout /></CivilianPrivateRoute>}
+            >
+              <Route path="dashboard" element={<CivilianDashboardPage />} />
+              <Route path="submit" element={<PublicReportPage embedded />} />
+              <Route path="my-reports" element={<CivilianMyReportsPage />} />
+              <Route path="report/:code" element={<CivilianReportDetailPage />} />
+              <Route path="settings" element={<CivilianSettingsPage />} />
+            </Route>
+
             <Route path="/login" element={<LoginPage />} />
 
             {/* Admin + Super Admin routes */}
@@ -89,6 +121,7 @@ function App() {
               <Route path="civilians" element={<CivilianRegistryPage />} />
               <Route path="evidence-archive" element={<EvidenceArchivePage />} />
               <Route path="commander-performance" element={<CommanderPerformancePage />} />
+              <Route path="officer-performance" element={<OfficerPerformancePage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="send-order" element={<SendOrderPage />} />
               <Route path="messages" element={<ChatPage />} />
@@ -97,6 +130,7 @@ function App() {
               {/* Super Admin only */}
               <Route path="system-overview" element={<SystemOverviewPage />} />
               <Route path="user-management" element={<UserManagementPage />} />
+              <Route path="civilian-management" element={<CivilianManagementPage />} />
               <Route path="activity-logs" element={<ActivityLogsPage />} />
             </Route>
 

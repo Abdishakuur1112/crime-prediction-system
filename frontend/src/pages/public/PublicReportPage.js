@@ -10,6 +10,7 @@ import {
 } from '@mui/icons-material';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
+import { civilianAuthAPI, isCivilianLoggedIn } from '../../services/civilianAuthApi';
 
 const SPF_NAVY = '#1B3A6B';
 const SPF_GOLD = '#C9A961';
@@ -26,7 +27,7 @@ const LocationPicker = ({ position, onChange }) => {
   return position.lat ? <Marker position={[position.lat, position.lng]} /> : null;
 };
 
-const PublicReportPage = () => {
+const PublicReportPage = ({ embedded = false }) => {
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
   const [districts, setDistricts] = useState([]);
@@ -48,11 +49,32 @@ const PublicReportPage = () => {
   const [photo, setPhoto] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
 
+  // v64: logged-in civilian → autofill identity (read-only)
+  const loggedIn = isCivilianLoggedIn();
+  const [identityLocked, setIdentityLocked] = useState(false);
+
   useEffect(() => {
     fetch(`${API_URL}/public/districts`)
       .then(r => r.json())
       .then(d => setDistricts(d.districts || []))
       .catch(() => {});
+
+    // Autofill name/phone/email from the civilian account
+    if (loggedIn) {
+      civilianAuthAPI.getMe()
+        .then(res => {
+          const u = res.data.user || {};
+          setForm(prev => ({
+            ...prev,
+            full_name: u.full_name || prev.full_name,
+            phone: u.phone || prev.phone,
+            email: u.email || prev.email,
+          }));
+          setIdentityLocked(true);
+        })
+        .catch(() => { /* token expired etc — leave fields editable */ });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handlePhotoSelect = (e) => {
@@ -70,8 +92,11 @@ const PublicReportPage = () => {
   const handleSubmit = async () => {
     setError(null);
 
-    // Validation
-    if (!form.full_name || !form.phone || !form.email || !form.crime_type ||
+    // Validation (logged-in identity comes from account; email optional there)
+    const identityMissing = identityLocked
+      ? !form.full_name || !form.phone
+      : !form.full_name || !form.phone || !form.email;
+    if (identityMissing || !form.crime_type ||
         !form.description || !form.district_id || !form.latitude || !form.longitude) {
       setError('Fadlan buuxi dhammaan beeraha la rabo.');
       return;
@@ -84,8 +109,13 @@ const PublicReportPage = () => {
       Object.entries(form).forEach(([k, v]) => formData.append(k, v));
       if (photo) formData.append('photo', photo);
 
+      // v63: if a civilian is logged in, attach token so the report links to their account
+      const civilianToken = localStorage.getItem('civilianToken');
+      const submitHeaders = civilianToken ? { Authorization: `Bearer ${civilianToken}` } : {};
+
       const res = await fetch(`${API_URL}/public/submit-report`, {
         method: 'POST',
+        headers: submitHeaders,
         body: formData,
       });
       const data = await res.json();
@@ -96,6 +126,11 @@ const PublicReportPage = () => {
         return;
       }
 
+      // v63: logged-in civilians return to their reports list; anonymous → track page
+      if (civilianToken) {
+        navigate('/civilian/my-reports');
+        return;
+      }
       // Navigate to success page
       navigate(`/track/${data.submission_code}`, { state: { just_submitted: true } });
     } catch (err) {
@@ -105,24 +140,26 @@ const PublicReportPage = () => {
   };
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: '#F4F7FA', py: 4 }}>
-      <Box sx={{ maxWidth: 700, mx: 'auto', px: 2 }}>
-        {/* Header */}
-        <Paper sx={{
-          p: 3, mb: 3, bgcolor: SPF_NAVY, color: 'white',
-          borderBottom: `4px solid ${SPF_GOLD}`,
-          textAlign: 'center',
-        }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, mb: 1 }}>
-            <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 50, height: 50 }} />
-            <Box sx={{ textAlign: 'left' }}>
-              <Typography variant="h6" sx={{ fontWeight: 600 }}>Somali Police Force</Typography>
-              <Typography sx={{ fontSize: 11, letterSpacing: 1.5, color: SPF_GOLD }}>
-                Public Crime Reporting Portal
-              </Typography>
+    <Box sx={embedded ? {} : { minHeight: '100vh', bgcolor: '#F4F7FA', py: 4 }}>
+      <Box sx={embedded ? {} : { maxWidth: 700, mx: 'auto', px: 2 }}>
+        {/* Header — hidden inside the civilian portal (layout already has one) */}
+        {!embedded && (
+          <Paper sx={{
+            p: 3, mb: 3, bgcolor: SPF_NAVY, color: 'white',
+            borderBottom: `4px solid ${SPF_GOLD}`,
+            textAlign: 'center',
+          }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, mb: 1 }}>
+              <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 50, height: 50 }} />
+              <Box sx={{ textAlign: 'left' }}>
+                <Typography variant="h6" sx={{ fontWeight: 600 }}>Somali Police Force</Typography>
+                <Typography sx={{ fontSize: 11, letterSpacing: 1.5, color: SPF_GOLD }}>
+                  Public Crime Reporting Portal
+                </Typography>
+              </Box>
             </Box>
-          </Box>
-        </Paper>
+          </Paper>
+        )}
 
         <Paper sx={{ p: 3 }}>
           <Typography variant="h5" sx={{ mb: 1, fontWeight: 500 }}>
@@ -142,22 +179,33 @@ const PublicReportPage = () => {
           <Typography sx={{ fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', color: 'text.secondary', mb: 1, mt: 2 }}>
             Macluumaadkaaga
           </Typography>
+          {identityLocked && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              Macluumaadkaaga waxaa laga soo qaatay account-kaaga. Si aad u beddesho, tag <strong>Settings</strong>.
+            </Alert>
+          )}
           <TextField
             label="Magaca buuxa *" fullWidth size="small" sx={{ mb: 2 }}
             value={form.full_name}
             onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+            InputProps={{ readOnly: identityLocked }}
+            disabled={identityLocked}
           />
-          <Box sx={{ display: 'flex', gap: 2, mb: 2 }}>
+          <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, mb: 2 }}>
             <TextField
               label="Telefoonka *" fullWidth size="small"
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
               placeholder="+252612345678"
+              InputProps={{ readOnly: identityLocked }}
+              disabled={identityLocked}
             />
             <TextField
               label="Email *" fullWidth size="small" type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
+              InputProps={{ readOnly: identityLocked }}
+              disabled={identityLocked}
             />
           </Box>
 
@@ -183,7 +231,7 @@ const PublicReportPage = () => {
           <Typography sx={{ fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', color: 'text.secondary', mb: 1, mt: 2 }}>
             Halka Falka uu dhacay
           </Typography>
-          <Box sx={{ display: 'flex', gap: 2, mb: 2 }}>
+          <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, mb: 2 }}>
             <FormControl size="small" fullWidth>
               <InputLabel>Dagmada *</InputLabel>
               <Select

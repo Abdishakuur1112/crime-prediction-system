@@ -50,3 +50,44 @@ code, .mono {
 [data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   background: #475569;
 }
+
+/* ============================================================
+   v64 — Mobile / App-ready polish (Capacitor WebView friendly)
+   ============================================================ */
+
+/* Remove the blue tap-flash on touch (looks un-native) */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent accidental text selection on buttons/labels (app feel) */
+button, .MuiButton-root, .MuiTab-root, .MuiListItemButton-root {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Inputs keep selection (so users can edit text normally) */
+input, textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* iOS: stop auto-zoom when focusing inputs (font-size >= 16px) */
+input, select, textarea {
+  font-size: 16px;
+}
+
+/* Disable pull-to-refresh / rubber-band overscroll inside the app */
+html, body {
+  overscroll-behavior-y: none;
+}
+
+/* Respect the device safe areas (notch / home indicator) */
+body {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Smooth momentum scrolling on iOS */
+* {
+  -webkit-overflow-scrolling: touch;
+}

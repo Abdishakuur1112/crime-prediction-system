@@ -144,6 +144,9 @@ export const commanderAPI = {
   toggleAvailability: (is_available) => api.post('/commander/toggle-availability', { is_available }),
   performance: () => api.get('/commander/performance'),
   teamPerformance: () => api.get('/commander/team-performance'),
+  officerPerformance: (params) => api.get('/commander/officer-performance', { params }),
+  officerPerformancePdf: (params) => api.get('/commander/officer-performance/pdf', { params, responseType: 'blob' }),
+  officerPerformancePdfOne: (officerId, params = {}) => api.get('/commander/officer-performance/pdf', { params: { ...params, officer_id: officerId }, responseType: 'blob' }),
   
   // Admin
   leaderboard: () => api.get('/commander/leaderboard'),

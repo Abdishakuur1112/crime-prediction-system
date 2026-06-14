@@ -3,9 +3,10 @@ const router = express.Router();
 const civilianController = require('../controllers/civilianController');
 const { submitLimiter, trackLimiter, feedbackLimiter } = require('../middleware/publicRateLimit');
 const { handleUpload } = require('../middleware/uploadHandler');
+const optionalCivilianAuth = require('../middleware/optionalCivilianAuth');
 
-// PUBLIC — civilian submits a report
-router.post('/submit-report', submitLimiter, handleUpload, civilianController.submitReport);
+// PUBLIC — civilian submits a report (optionalCivilianAuth: links to account if logged in)
+router.post('/submit-report', submitLimiter, optionalCivilianAuth, handleUpload, civilianController.submitReport);
 
 // PUBLIC — civilian tracks status
 router.get('/track/:code', trackLimiter, civilianController.trackStatus);

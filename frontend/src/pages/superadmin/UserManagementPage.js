@@ -90,6 +90,22 @@ const UserManagementPage = () => {
     }
   };
 
+  // v75: auto-generate the Service ID for the chosen role
+  const fetchNextServiceId = async (role) => {
+    try {
+      const res = await api.get('/super-admin/next-service-id', { params: { role } });
+      setNewUser(prev => ({ ...prev, service_id: res.data.service_id }));
+    } catch {
+      setNewUser(prev => ({ ...prev, service_id: '' }));
+    }
+  };
+
+  // When the dialog opens, prefill the Service ID for the default role
+  useEffect(() => {
+    if (createOpen) fetchNextServiceId(newUser.role);
+    // eslint-disable-next-line
+  }, [createOpen]);
+
   const handleSuspend = async () => {
     try {
       await api.post(`/super-admin/users/${suspendDialog.user.id}/suspend`, {
@@ -283,7 +299,11 @@ const UserManagementPage = () => {
               <InputLabel>Role *</InputLabel>
               <Select
                 value={newUser.role} label="Role *"
-                onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
+                onChange={(e) => {
+                  const role = e.target.value;
+                  setNewUser({ ...newUser, role });
+                  fetchNextServiceId(role);
+                }}
               >
                 <MenuItem value="super_admin">Super Admin</MenuItem>
                 <MenuItem value="admin">Admin</MenuItem>
@@ -292,10 +312,10 @@ const UserManagementPage = () => {
               </Select>
             </FormControl>
 
-            <TextField label="Service ID *" size="small" fullWidth
+            <TextField label="Service ID (auto)" size="small" fullWidth disabled
               value={newUser.service_id}
-              onChange={(e) => setNewUser({ ...newUser, service_id: e.target.value })}
-              placeholder="SPF-0042" />
+              helperText="Si toos ah ayaa loo abuuray role-ka ku saleysan"
+              placeholder="—" />
 
             <TextField label="Full Name *" size="small" fullWidth
               value={newUser.full_name}

@@ -388,6 +388,37 @@ const updateReportStatus = async (req, res) => {
       params
     );
 
+    // === v66: sync the linked civilian_report so the citizen sees the right status ===
+    // 'resolved' → civilian sees "La xalliyay"; 'closed' (transferred out) → "La wareejiyay".
+    if (finalStatus === 'resolved' || finalStatus === 'closed') {
+      try {
+        const civilianStatus = finalStatus === 'closed' ? 'officer_closed' : 'resolved';
+        await pool.query(
+          `UPDATE civilian_reports
+           SET status = ?, resolved_at = NOW()
+           WHERE crime_report_id = ?`,
+          [civilianStatus, reportId]
+        );
+        // Notify the civilian in-app
+        const [linkRows] = await pool.query(
+          `SELECT id FROM civilian_reports WHERE crime_report_id = ?`,
+          [reportId]
+        );
+        for (const link of linkRows) {
+          const msg = finalStatus === 'closed'
+            ? 'Kiiskaagii waxaa loo gudbiyay (transfer) cid sare oo baaritaan u sii wadi doonta. Waad ku mahadsan tahay wararkaaga.'
+            : 'Kiiskaagii waa la xalliyay. Mahadsanid waqtigaaga!';
+          await pool.query(
+            `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
+             VALUES (?, 'police', ?, ?, ?)`,
+            [link.id, req.user.id, req.user.full_name, msg]
+          );
+        }
+      } catch (e) {
+        console.warn('[status-sync] civilian_reports sync failed:', e.message);
+      }
+    }
+
     await pool.query(
       'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)',
       [req.user.id, 'UPDATE_REPORT_STATUS', 'crime_reports', reportId,
