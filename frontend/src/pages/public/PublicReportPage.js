@@ -150,9 +150,9 @@ const PublicReportPage = ({ embedded = false }) => {
             textAlign: 'center',
           }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, mb: 1 }}>
-              <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 50, height: 50 }} />
+              <Box component="img" src="/cip_logo.png" alt="CIP" sx={{ width: 50, height: 50 }} />
               <Box sx={{ textAlign: 'left' }}>
-                <Typography variant="h6" sx={{ fontWeight: 600 }}>Somali Police Force</Typography>
+                <Typography variant="h6" sx={{ fontWeight: 600 }}>Crime Intelligence Platform</Typography>
                 <Typography sx={{ fontSize: 11, letterSpacing: 1.5, color: SPF_GOLD }}>
                   Public Crime Reporting Portal
                 </Typography>

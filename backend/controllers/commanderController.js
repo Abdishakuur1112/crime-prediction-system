@@ -1402,7 +1402,7 @@ exports.officerPerformancePdf = async (req, res) => {
   try {
     const PDFDocument = require('pdfkit');
     const fs = require('fs');
-    const LOGO_PATH = path.join(__dirname, '../assets/spf_logo.png');
+    const LOGO_PATH = path.join(__dirname, '../assets/cip_logo.png');
 
     // Reuse the same data-gathering as getOfficerPerformance
     const fakeReq = {
@@ -1478,7 +1478,7 @@ exports.officerPerformancePdf = async (req, res) => {
         if (fs.existsSync(LOGO_PATH)) doc.image(LOGO_PATH, M, 14, { fit: [56, 56] });
       } catch { /* logo optional */ }
       const tx = M + 66;
-      doc.fillColor(COLORS.white).font('Helvetica-Bold').fontSize(16).text('Somali Police Force', tx, 18);
+      doc.fillColor(COLORS.white).font('Helvetica-Bold').fontSize(16).text('Crime Intelligence Platform', tx, 18);
       doc.fillColor(COLORS.gold).font('Helvetica-Bold').fontSize(10).text('Officer Performance & Audit Trail', tx, 38);
       doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8)
         .text(`District: ${districtLabel}`, tx, 54)
@@ -1562,7 +1562,7 @@ exports.officerPerformancePdf = async (req, res) => {
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(i);
       doc.fillColor(COLORS.gray).font('Helvetica').fontSize(7)
-        .text(`Somali Police Force - Confidential  |  Page ${i + 1} of ${range.count}`,
+        .text(`Crime Intelligence Platform - Confidential  |  Page ${i + 1} of ${range.count}`,
           M, doc.page.height - 30, { width: CW, align: 'center' });
     }
 

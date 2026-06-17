@@ -1,191 +1,248 @@
-# Crime Prediction & Reporting System
+# 🚔 AI Crime Prediction & Reporting System
 
-**AI-based Crime Prediction & Reporting System for the Somali Police Force**
+**Nidaam casri ah oo AI ku saleysan oo Ciidanka Booliska Soomaaliyeed (SPF) loogu talagalay — diiwaangelinta dembiyada, saadaalinta goobaha khatarta ah, iyo maaraynta kiisaska.**
 
-> A complete full-stack solution combining real-time crime reporting, AI-powered hotspot detection, predictive analytics, and instant notifications via SMS/Email.
+> Mashruuc full-stack ah oo isku dhafaya diiwaangelin dembi oo waqtigaaga dhabta ah, ogaanshaha hotspot AI, maaraynta socodka kiisaska (officer → commander → review), iyo portal madaniyiin oo SMS OTP leh.
 
----
-
-## 🎯 Features
-
-- 🔐 **JWT Authentication** with role-based access (Admin / Officer)
-- 📍 **GPS-enabled crime reporting** with automatic location capture
-- 🗺️ **Interactive tactical map** with Leaflet + heatmap layers
-- 🤖 **AI predictions** (K-Means clustering + Decision Tree classification)
-- 📊 **Real-time analytics** dashboard with charts
-- 🚨 **Instant alerts** via Socket.io + Twilio SMS + Email notifications
-- 🌗 **Light/Dark mode** professional security UI
-- 📑 **4 report types**: Immediate, Historical, Prediction, Response
+**Hormuud University · BIT7 · Group 5** — Academic Final Project
 
 ---
 
-## 🏗️ Architecture
+## 🎯 Astaamaha Muhiimka ah (Features)
+
+### 👥 Nidaamka Doorarka (Multi-Role System)
+| Door | Awoodaha |
+|------|----------|
+| **Super Admin** | Maamulka guud, abuurista users, civilian management, activity logs, system overview |
+| **Admin** | Maaraynta reports, personnel, civilians, officer/commander performance |
+| **Commander** | Baaritaanka kiisaska, ku darista cadeymaha, dhameystirka kiisaska |
+| **Officer** | Diiwaangelinta, dispatch-ka commander, review-ga kama dambaysta ah (resolve/transfer/request evidence) |
+| **Civilian** | Portal gaar ah — diiwaangelin, soo gudbin warbixin, raadraac, feedback |
+
+### 🔐 Sugnaan & Audit
+- JWT authentication (staff + civilian gaar ah)
+- Role-based access control (RBAC) — 403 guards
+- **Activity Logs** dhammaystiran (audit trail) — dhammaan ficillada (login, dispatch, resolve, suspend, iwm)
+- **Auto Service ID** — SUPER-### / ADMIN-### / CMD-### / SPF-####
+- Suspend/unsuspend + reset password (civilian management)
+
+### 📍 Diiwaangelin & Khariidad
+- Soo gudbinta warbixinta GPS-ka leh (qaybo dadweyne + civilian portal)
+- Khariidad tactical ah (Leaflet + heatmap)
+- Ku-meel-gaadhka sawirada (evidence upload — multi-file)
+
+### 🤖 AI & Saadaal
+- K-Means clustering (hotspot detection)
+- Decision Tree classification
+- AI severity scoring (500+ ereyo Soomaali ah) — CRITICAL→P1, HIGH→P2, MEDIUM→P3, LOW→P4
+
+### 🔄 Socodka Kiiska (Case Lifecycle)
+```
+Civilian soo gudbiyo
+   → Officer accept + dispatch  →  "Loo diray Commander"
+   → Commander acknowledge       →  "Baaritaan socda"
+   → Commander dhameeyo → Officer review:
+        • Resolve            →  "La xalliyay"
+        • Transfer           →  "La wareejiyay"
+        • Request evidence   →  dib ugu noqo commander
+```
+
+### 📊 Performance & Reports
+- **Officer Performance** — audit trail kiis kasta + waqtiga ay qaadatay (duration) + PDF export
+- **Commander Performance** — metrics + resolution time
+- PDF export professional (logo, district header, page numbers)
+- Civilian report timeline (milestone tracking)
+
+### 🌗 Tooska kale
+- Light/Dark mode (staff + civilian portal)
+- Real-time alerts (Socket.io + Twilio SMS + Email)
+- General chat (admins, officers, super admin — role badges)
+- Feedback system (5-star, civilian)
+
+---
+
+## 🏗️ Qaab-dhismeedka (Architecture)
 
 ```
 ┌─────────────────┐       ┌──────────────────┐       ┌──────────────────┐
 │  React Frontend │◄─────►│  Node.js Backend │◄─────►│  MySQL Database  │
 │  (Port 3000)    │       │  (Port 5000)     │       │  (Port 3306)     │
+│  MUI · Leaflet  │       │  Express · JWT   │       │  phpMyAdmin      │
 └─────────────────┘       └────────┬─────────┘       └──────────────────┘
                                    │
                                    ▼
                           ┌──────────────────┐
                           │ Python AI Engine │
                           │  (Port 5001)     │
-                          │  scikit-learn    │
+                          │  Flask · sklearn │
                           └──────────────────┘
 ```
 
 ---
 
-## 📋 Prerequisites
+## 🛠️ Tignoolajiyada (Tech Stack)
 
-You need to have these installed on your computer:
-
-| Software | Version | Download |
-|----------|---------|----------|
-| **Node.js** | 18+ | https://nodejs.org |
-| **Python** | 3.9+ | https://www.python.org |
-| **MySQL** | 8+ | https://dev.mysql.com/downloads/mysql/ |
-| **Git** (optional) | any | https://git-scm.com |
+**Backend:** Node.js · Express · MySQL (mysql2) · JWT · Socket.io · Multer · PDFKit · Twilio · Nodemailer · bcrypt
+**Frontend:** React 18 · Material-UI (MUI) · React Router · Leaflet · Recharts · Socket.io-client · Axios
+**AI Engine:** Python · Flask · scikit-learn · NumPy · Pandas
+**Database:** MySQL (phpMyAdmin)
 
 ---
 
-## 🚀 Quick Start
+## 📋 Shuruudaha (Prerequisites)
 
-See **[INSTALLATION.md](./docs/INSTALLATION.md)** for detailed step-by-step setup instructions.
+- Node.js (v16+)
+- Python (3.9+)
+- MySQL / XAMPP (phpMyAdmin)
+- npm
 
-**TL;DR:**
+---
 
+## 🚀 Ku-rakibida (Installation)
+
+### 1️⃣ Database
 ```bash
-# 1. Database
-mysql -u root -p < backend/sql/01_schema.sql
+# phpMyAdmin → abuur database 'crime_prediction_db'
+# Import: backend/sql/01_schema.sql
+# Kadib migration-yada (kala dambeeya): 04_v17a, 05_v17b, ... MIGRATION-v62 → v73
+```
 
-# 2. Backend
-cd backend && npm install && cp .env.example .env
-# Edit .env with your credentials
-npm run seed
-npm start
+### 2️⃣ Backend
+```bash
+cd backend
+npm install
+# Abuur .env (hoos eeg)
+npm start          # Port 5000 (NOTE: npm start, NOT nodemon)
+```
 
-# 3. AI Engine
-cd ai-engine && pip install -r requirements.txt
-cp .env.example .env
-python app.py
+### 3️⃣ Frontend
+```bash
+cd frontend
+npm install
+npm start          # Port 3000 (auto hot-reload)
+```
 
-# 4. Frontend
-cd frontend && npm install && cp .env.example .env
-npm start
+### 4️⃣ AI Engine
+```bash
+cd ai-engine
+pip install -r requirements.txt
+python app.py      # Port 5001
 ```
 
 ---
 
-## 🔑 Test Accounts
+## 🔑 Environment Variables (`backend/.env`)
 
-After seeding, you can log in with:
+```env
+# Database (code defaults exist if omitted)
+DB_HOST=localhost
+DB_USER=root
+DB_PASSWORD=
+DB_NAME=crime_prediction_db
 
-| Role | Email | Password |
-|------|-------|----------|
-| **Admin** | `admin@spf.gov.so` | `Password123!` |
-| **Officer** (Hodan) | `bashiir@spf.gov.so` | `Password123!` |
-| **Officer** (Hamar Weyne) | `mohamed@spf.gov.so` | `Password123!` |
+# JWT
+JWT_SECRET=spf_secret_key
+
+# Twilio (optional — falls back to console demo mode)
+TWILIO_SID=your_sid
+TWILIO_TOKEN=your_token
+TWILIO_FROM=+1234567890
+```
 
 ---
 
-## 📁 Project Structure
+## 📁 Qaab-dhismeedka Faylasha (Project Structure)
 
 ```
 crime-prediction-system/
-├── backend/                  # Node.js + Express API
-│   ├── config/              # DB & JWT config
-│   ├── controllers/         # Route handlers
-│   ├── middleware/          # Auth & error handlers
-│   ├── routes/              # API routes
-│   ├── services/            # Business logic (notifications, etc.)
-│   ├── socket/              # Socket.io setup
-│   ├── sql/                 # Database schema & sample data
-│   ├── utils/               # Helpers (seed script)
-│   ├── .env.example         # Environment template
-│   ├── package.json
-│   └── server.js            # Entry point
-│
-├── ai-engine/               # Python + scikit-learn
-│   ├── app.py              # Flask service
-│   ├── requirements.txt
-│   └── .env.example
-│
-├── frontend/                # React + Material UI
-│   ├── public/
-│   └── src/
-│       ├── components/     # Reusable components
-│       ├── context/        # React contexts (Auth, Theme)
-│       ├── pages/          # Admin & Officer pages
-│       ├── services/       # API & Socket clients
-│       ├── styles/         # Theme & global styles
-│       ├── App.js
-│       └── index.js
-│
+├── backend/
+│   ├── controllers/     # auth, civilian, commander, superAdmin, pdf, ...
+│   ├── routes/          # API endpoints
+│   ├── middleware/      # auth, roleGuard, activityLogger, uploads
+│   ├── services/        # smsService, pdfService, analysisService
+│   ├── socket/          # Socket.io real-time
+│   ├── sql/             # schema + migrations
+│   ├── assets/          # spf_logo.png
+│   └── server.js
+├── frontend/
+│   ├── src/
+│   │   ├── pages/        # admin, officer, superadmin, public (civilian)
+│   │   ├── components/   # layout, civilian
+│   │   ├── context/      # AuthContext, ThemeContext
+│   │   └── services/     # api.js, civilianAuthApi.js, socket.js
+│   └── public/
+├── ai-engine/
+│   ├── app.py           # Flask + scikit-learn
+│   └── requirements.txt
 └── docs/
-    └── INSTALLATION.md     # Detailed setup guide
 ```
 
 ---
 
-## 🔧 Configuration
+## 🗄️ Database Tables (Muhiimka ah)
 
-All sensitive values go in `.env` files (copy from `.env.example`):
-
-- **backend/.env** — MySQL credentials, JWT secret, Twilio, Email
-- **ai-engine/.env** — MySQL credentials (same as backend)
-- **frontend/.env** — API base URL
-
-### Required API Keys (for full functionality)
-
-1. **Twilio** (SMS notifications) — Sign up at https://www.twilio.com
-2. **Email SMTP** (e.g. Gmail App Password) — https://myaccount.google.com/apppasswords
-
-> Without these, in-app alerts (Socket.io) still work; only SMS and email are disabled.
-
----
-
-## 🧠 AI Models
-
-The Python engine runs three machine learning techniques:
-
-1. **K-Means Clustering** — Detects geographic hotspots from crime coordinates
-2. **Decision Tree Classifier** — Predicts likely crime type per district + time
-3. **Composite Risk Scoring** — Combines frequency, recency, and severity
-
-Trigger retraining: `POST /api/predictions/run` (Admin only) or via the "Retrain AI" button in the AI Predictions page.
+| Table | Ujeeddo |
+|-------|---------|
+| `users` | Staff (super_admin, admin, commander, officer) |
+| `civilian_users` | Civilian accounts (self-registered, SMS OTP) |
+| `crime_reports` | Official reports (lifecycle: open→dispatched→in_progress→resolved/closed) |
+| `civilian_reports` | Civilian submissions (linked to crime_reports) |
+| `commander_assignments` | Officer↔commander dispatch tracking |
+| `case_history` | Audit trail (kiis kasta — tallaabo + waqti) |
+| `activity_logs` | System-wide audit (dhammaan ficillada) |
+| `alerts` | Notifications (Socket.io) |
+| `civilian_messages` | Police↔civilian communication |
+| `chat_messages` | Staff general channel |
 
 ---
 
-## 📡 API Endpoints
+## 🔄 API Endpoints (Tusaalooyin)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/auth/login` | Login |
-| GET | `/api/auth/me` | Current user |
-| GET/POST/PUT/DELETE | `/api/users` | User CRUD (admin) |
-| GET/POST | `/api/reports` | Crime reports |
-| PUT | `/api/reports/:id/status` | Update status |
-| GET | `/api/predictions/risk-levels` | District risk |
-| GET | `/api/predictions/hotspots` | Hotspot zones |
-| POST | `/api/predictions/run` | Trigger AI retrain |
-| GET | `/api/analytics/dashboard` | Dashboard metrics |
-| GET | `/api/analytics/immediate` | Immediate report |
-| GET | `/api/analytics/historical` | Historical analysis |
-| GET | `/api/analytics/prediction` | Prediction report |
-| GET | `/api/alerts` | User alerts |
+```
+POST   /api/auth/login                          # Staff login
+POST   /api/public/civilian/register            # Civilian register (OTP)
+POST   /api/public/civilian/verify-otp          # OTP verification
+GET    /api/super-admin/next-service-id?role=X  # Auto service ID
+GET    /api/civilian-management                  # Super admin: civilian accounts
+GET    /api/commander/officer-performance        # Officer performance + audit
+GET    /api/commander/officer-performance/pdf    # PDF export
+POST   /api/commander/cases/:id/officer-close    # Resolve/transfer
+POST   /api/commander/cases/:id/request-evidence # Request more evidence
+GET    /api/activity-logs                         # Audit trail (super admin)
+```
 
 ---
 
-## 👥 Contributors
+## 🧪 Doorarka Tijaabada (Test Roles)
 
-**BIT7 Group 5 — Hormuud University, Mogadishu**
+| Door | Login | Service ID |
+|------|-------|-----------|
+| Super Admin | email/service ID | SUPER-001 |
+| Admin | email/service ID | ADMIN-### |
+| Commander | email/service ID | CMD-### |
+| Officer | email/service ID | SPF-#### |
+| Civilian | phone + OTP | — |
 
-Developed as a Bachelor of Information Technology final-year project.
+---
+
+## 👨‍💻 Koox-hawleedka (Team)
+
+**Hormuud University — Bachelor of Information Technology (BIT7) · Group 5**
+
+Mashruucan waa qayb ka mid ah shahaadada koowaad (Final Year Project) ee Ciidanka Booliska Soomaaliyeed.
 
 ---
 
 ## 📜 License
 
-Educational/academic use. © Somali Police Force — Crime Intelligence Division.
+Academic project — Hormuud University BIT7 Group 5. Loogu talagalay waxbarasho.
+
+---
+
+<div align="center">
+
+**🚔 Kahortag iyo U adeegid · Protect & Serve 🚔**
+
+*Somali Police Force · Crime Intelligence Platform*
+
+</div>

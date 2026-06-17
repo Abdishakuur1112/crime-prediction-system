@@ -7,14 +7,14 @@ import api, { alertsAPI, ordersAPI, civilianReportsAPI } from '../../services/ap
 import {
   Box, Drawer, AppBar, Toolbar, Typography, List, ListItem, ListItemButton,
   ListItemIcon, ListItemText, Avatar, IconButton, Badge, Tooltip, ToggleButtonGroup,
-  ToggleButton, Snackbar, Alert,
+  ToggleButton, Snackbar, Alert, useMediaQuery, useTheme,
 } from '@mui/material';
 import {
   Dashboard, Description, Map, NotificationsActive, Psychology,
   People, Settings, LightMode, DarkMode, Notifications, Logout,
   Speed, Assessment as AssessmentIcon,
   AddCircle, Forum, Campaign, Inbox, Shield, AdminPanelSettings, History, ManageAccounts,
-  Star, Groups, Inventory2,
+  Star, Groups, Inventory2, Menu as MenuIcon,
 } from '@mui/icons-material';
 
 const SPF_NAVY = '#1B3A6B';
@@ -116,6 +116,9 @@ const DashboardLayout = () => {
   const { user, logout, isAdmin } = useAuth();
   const { mode, toggleTheme } = useThemeMode();
   const navigate = useNavigate();
+  const muiTheme = useTheme();
+  const isMobile = useMediaQuery(muiTheme.breakpoints.down('md'));
+  const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadOrders, setUnreadOrders] = useState(0);
@@ -342,7 +345,7 @@ const DashboardLayout = () => {
           )}
         </Box>
         <Box sx={{ display: 'flex', gap: 2 }}>
-          <Typography variant="caption" sx={{ color: SPF_GOLD, fontWeight: 500, letterSpacing: 1 }}>
+          <Typography variant="caption" sx={{ color: SPF_GOLD, fontWeight: 500, letterSpacing: 1, display: { xs: 'none', md: 'block' } }}>
             // LAW ENFORCEMENT USE //
           </Typography>
           <span>{new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).toUpperCase()} EAT</span>
@@ -357,32 +360,41 @@ const DashboardLayout = () => {
       }}>
         <Toolbar variant="dense" sx={{ minHeight: 60 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexGrow: 1 }}>
+            {isMobile && (
+              <IconButton onClick={() => setMobileOpen(true)} sx={{ color: 'white', mr: 0.5 }}>
+                <MenuIcon />
+              </IconButton>
+            )}
             <Box sx={{
               width: 44, height: 44, borderRadius: '50%',
               bgcolor: 'rgba(255,255,255,0.95)', display: 'flex', alignItems: 'center', justifyContent: 'center',
               border: `2px solid ${SPF_GOLD}`, boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
             }}>
-              <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 34, height: 34, objectFit: 'contain' }} />
+              <Box component="img" src="/cip_logo.png" alt="CIP" sx={{ width: 34, height: 34, objectFit: 'contain' }} />
             </Box>
-            <Box>
+            <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
               <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'white' }}>
                 Crime Intelligence Platform
               </Typography>
               <Typography sx={{ fontSize: 9, letterSpacing: 2, textTransform: 'uppercase', color: SPF_GOLD, fontWeight: 500 }}>
-                Somali Police Force · {roleLabel}
+                {roleLabel}
               </Typography>
             </Box>
           </Box>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, md: 1.5 } }}>
             <ToggleButtonGroup value={mode} exclusive size="small"
               onChange={(e, val) => val && val !== mode && toggleTheme()}
-              sx={{ '& .MuiToggleButton-root': { px: 1.2, py: 0.3, fontSize: 10,
+              sx={{ display: { xs: 'none', sm: 'flex' }, '& .MuiToggleButton-root': { px: 1.2, py: 0.3, fontSize: 10,
                 color: 'rgba(255,255,255,0.7)', borderColor: 'rgba(255,255,255,0.2)',
                 '&.Mui-selected': { bgcolor: 'rgba(255,255,255,0.15)', color: 'white' } } }}>
               <ToggleButton value="light"><LightMode sx={{ fontSize: 14, mr: 0.5 }} /> Light</ToggleButton>
               <ToggleButton value="dark"><DarkMode sx={{ fontSize: 14, mr: 0.5 }} /> Dark</ToggleButton>
             </ToggleButtonGroup>
+
+            <IconButton size="small" onClick={toggleTheme} sx={{ display: { xs: 'flex', sm: 'none' }, color: 'white' }}>
+              {mode === 'dark' ? <LightMode sx={{ fontSize: 18 }} /> : <DarkMode sx={{ fontSize: 18 }} />}
+            </IconButton>
 
             {!isSuperAdmin && !isCommander && (
               <Tooltip title={`${unreadCount} unread alerts`}>
@@ -394,13 +406,13 @@ const DashboardLayout = () => {
               </Tooltip>
             )}
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, borderRadius: 0.5,
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: { xs: 0.5, md: 1.5 }, py: 0.5, borderRadius: 0.5,
               bgcolor: 'rgba(0,0,0,0.2)', border: `1px solid ${SPF_GOLD}40` }}>
               <Avatar sx={{ width: 26, height: 26, fontSize: 10, fontWeight: 600,
                 bgcolor: SPF_GOLD, color: SPF_NAVY_DARK }}>
                 {initials}
               </Avatar>
-              <Box>
+              <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
                 <Typography sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1.2, color: 'white' }}>
                   {user?.rank} {user?.full_name?.split(' ')[0]}
                 </Typography>
@@ -419,82 +431,108 @@ const DashboardLayout = () => {
         </Toolbar>
       </AppBar>
 
-      {/* Sidebar */}
-      <Drawer variant="permanent" sx={{
-        width: DRAWER_WIDTH, flexShrink: 0,
-        '& .MuiDrawer-paper': {
-          width: DRAWER_WIDTH, boxSizing: 'border-box',
-          mt: '88px', height: 'calc(100% - 88px)',
-          bgcolor: 'background.paper', borderRight: '1px solid', borderColor: 'divider',
-        },
-      }}>
-        <List dense sx={{ p: 1 }}>
-          {menu.map((section, si) => (
-            <Box key={si}>
-              <Typography sx={{
-                fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase',
-                color: section.section === 'Super Admin' ? '#92400E'
-                  : section.section === 'Commander menu' ? '#5B21B6'
-                  : 'text.disabled',
-                fontWeight: (section.section === 'Super Admin' || section.section === 'Commander menu') ? 600 : 500,
-                px: 1.5, pt: 1.2, pb: 0.5,
-              }}>
-                {section.section}
-              </Typography>
-              {section.items.map((item) => {
-                const active = location.pathname === item.path;
-                const badge = item.badgeKey ? badgeCounts[item.badgeKey] : 0;
-                return (
-                  <ListItem key={item.path} disablePadding>
-                    <ListItemButton onClick={() => navigate(item.path)}
-                      sx={{
-                        borderRadius: 0.5,
-                        borderLeft: '2px solid',
-                        borderLeftColor: active ? SPF_GOLD : 'transparent',
-                        bgcolor: active ? (mode === 'light' ? '#EEF2F8' : 'rgba(201, 169, 97, 0.08)') : 'transparent',
-                        color: active ? SPF_NAVY : 'text.secondary',
-                        '&:hover': { bgcolor: 'action.hover' },
-                        py: 0.8, px: 1.2,
-                      }}>
-                      <ListItemIcon sx={{ minWidth: 32, color: 'inherit' }}>
-                        {badge > 0 ? (
-                          <Badge badgeContent={badge} color="error" overlap="circular"
-                            sx={{ '& .MuiBadge-badge': { fontSize: 9, height: 16, minWidth: 16 } }}>
-                            {React.cloneElement(item.icon, { sx: { fontSize: 18 } })}
-                          </Badge>
-                        ) : (
-                          React.cloneElement(item.icon, { sx: { fontSize: 18 } })
-                        )}
-                      </ListItemIcon>
-                      <ListItemText primary={item.label} primaryTypographyProps={{
-                        fontSize: 12, fontWeight: active ? 600 : 400,
-                      }} />
-                    </ListItemButton>
-                  </ListItem>
-                );
-              })}
-            </Box>
-          ))}
-        </List>
+      {/* Sidebar — responsive: temporary on mobile, permanent on desktop */}
+      {(() => {
+        const drawerContent = (
+          <>
+            <List dense sx={{ p: 1 }}>
+              {menu.map((section, si) => (
+                <Box key={si}>
+                  <Typography sx={{
+                    fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase',
+                    color: section.section === 'Super Admin' ? '#92400E'
+                      : section.section === 'Commander menu' ? '#5B21B6'
+                      : 'text.disabled',
+                    fontWeight: (section.section === 'Super Admin' || section.section === 'Commander menu') ? 600 : 500,
+                    px: 1.5, pt: 1.2, pb: 0.5,
+                  }}>
+                    {section.section}
+                  </Typography>
+                  {section.items.map((item) => {
+                    const active = location.pathname === item.path;
+                    const badge = item.badgeKey ? badgeCounts[item.badgeKey] : 0;
+                    return (
+                      <ListItem key={item.path} disablePadding>
+                        <ListItemButton onClick={() => { navigate(item.path); setMobileOpen(false); }}
+                          sx={{
+                            borderRadius: 0.5,
+                            borderLeft: '2px solid',
+                            borderLeftColor: active ? SPF_GOLD : 'transparent',
+                            bgcolor: active ? (mode === 'light' ? '#EEF2F8' : 'rgba(201, 169, 97, 0.08)') : 'transparent',
+                            color: active ? SPF_NAVY : 'text.secondary',
+                            '&:hover': { bgcolor: 'action.hover' },
+                            py: 0.8, px: 1.2,
+                          }}>
+                          <ListItemIcon sx={{ minWidth: 32, color: 'inherit' }}>
+                            {badge > 0 ? (
+                              <Badge badgeContent={badge} color="error" overlap="circular"
+                                sx={{ '& .MuiBadge-badge': { fontSize: 9, height: 16, minWidth: 16 } }}>
+                                {React.cloneElement(item.icon, { sx: { fontSize: 18 } })}
+                              </Badge>
+                            ) : (
+                              React.cloneElement(item.icon, { sx: { fontSize: 18 } })
+                            )}
+                          </ListItemIcon>
+                          <ListItemText primary={item.label} primaryTypographyProps={{
+                            fontSize: 12, fontWeight: active ? 600 : 400,
+                          }} />
+                        </ListItemButton>
+                      </ListItem>
+                    );
+                  })}
+                </Box>
+              ))}
+            </List>
 
-        <Box sx={{
-          position: 'absolute', bottom: 0, left: 0, right: 0,
-          p: 1.5, borderTop: '1px solid', borderColor: 'divider',
-          textAlign: 'center', bgcolor: mode === 'light' ? '#F4F7FA' : 'background.default',
-        }}>
-          <Typography sx={{ fontSize: 9, letterSpacing: 1, color: SPF_NAVY, fontStyle: 'italic', fontWeight: 500 }}>
-            Kahortag iyo U adeegid
-          </Typography>
-          <Typography sx={{ fontSize: 8, color: 'text.disabled', mt: 0.2 }}>
-            Protect &amp; Serve
-          </Typography>
-        </Box>
-      </Drawer>
+            <Box sx={{
+              position: 'absolute', bottom: 0, left: 0, right: 0,
+              p: 1.5, borderTop: '1px solid', borderColor: 'divider',
+              textAlign: 'center', bgcolor: mode === 'light' ? '#F4F7FA' : 'background.default',
+            }}>
+              <Typography sx={{ fontSize: 9, letterSpacing: 1, color: SPF_NAVY, fontStyle: 'italic', fontWeight: 500 }}>
+                Kahortag iyo U adeegid
+              </Typography>
+              <Typography sx={{ fontSize: 8, color: 'text.disabled', mt: 0.2 }}>
+                Protect &amp; Serve
+              </Typography>
+            </Box>
+          </>
+        );
+
+        return isMobile ? (
+          <Drawer
+            variant="temporary"
+            open={mobileOpen}
+            onClose={() => setMobileOpen(false)}
+            ModalProps={{ keepMounted: true }}
+            sx={{
+              '& .MuiDrawer-paper': {
+                width: DRAWER_WIDTH, boxSizing: 'border-box',
+                bgcolor: 'background.paper',
+              },
+            }}
+          >
+            {drawerContent}
+          </Drawer>
+        ) : (
+          <Drawer variant="permanent" sx={{
+            width: DRAWER_WIDTH, flexShrink: 0,
+            '& .MuiDrawer-paper': {
+              width: DRAWER_WIDTH, boxSizing: 'border-box',
+              mt: '88px', height: 'calc(100% - 88px)',
+              bgcolor: 'background.paper', borderRight: '1px solid', borderColor: 'divider',
+            },
+          }}>
+            {drawerContent}
+          </Drawer>
+        );
+      })()}
 
       <Box component="main" sx={{
-        flexGrow: 1, p: 3, mt: '88px',
-        width: { sm: `calc(100% - ${DRAWER_WIDTH}px)` },
+        flexGrow: 1, p: { xs: 1.5, md: 3 }, mt: '88px',
+        width: { md: `calc(100% - ${DRAWER_WIDTH}px)` },
         minHeight: 'calc(100vh - 88px)',
+        overflowX: 'hidden',
       }}>
         <Outlet />
       </Box>

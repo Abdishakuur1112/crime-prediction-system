@@ -73,7 +73,7 @@ const LoginPage = () => {
         textAlign: 'center', fontFamily: 'JetBrains Mono, monospace',
         borderBottom: `1px solid ${SPF_GOLD}40`,
       }}>
-        // RESTRICTED ACCESS // SOMALI POLICE FORCE // OFFICIAL USE ONLY //
+        // RESTRICTED ACCESS // CRIME INTELLIGENCE PLATFORM // OFFICIAL USE ONLY //
       </Box>
 
       <Card sx={{
@@ -102,7 +102,7 @@ const LoginPage = () => {
             boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
             border: `3px solid ${SPF_GOLD}`,
           }}>
-            <Box component="img" src="/spf_logo.png" alt="SPF"
+            <Box component="img" src="/cip_logo.png" alt="CIP"
               sx={{ width: 72, height: 72, objectFit: 'contain' }} />
           </Box>
 
@@ -113,7 +113,7 @@ const LoginPage = () => {
             fontSize: 11, letterSpacing: 2.5, textTransform: 'uppercase',
             color: SPF_GOLD, fontWeight: 500,
           }}>
-            Somali Police Force · Operations
+            Crime Intelligence Platform · Operations
           </Typography>
         </Box>
 

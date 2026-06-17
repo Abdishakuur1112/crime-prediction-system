@@ -74,12 +74,12 @@ export default function CivilianRegisterPage() {
       <Container maxWidth="xs">
         <Paper elevation={8} sx={{ p: 4, borderRadius: 3 }}>
           <Stack alignItems="center" spacing={1} sx={{ mb: 3 }}>
-            <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 64, height: 64, objectFit: 'contain' }} />
+            <Box component="img" src="/cip_logo.png" alt="CIP" sx={{ width: 64, height: 64, objectFit: 'contain' }} />
             <Typography variant="h5" fontWeight={700} textAlign="center">
               Samee Account Cusub
             </Typography>
             <Typography variant="body2" color="text.secondary" textAlign="center">
-              Somali Police Force — Civilian Portal
+              Crime Intelligence Platform — Civilian Portal
             </Typography>
           </Stack>
 

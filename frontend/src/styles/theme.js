@@ -1,7 +1,7 @@
 import { createTheme } from '@mui/material/styles';
 
 // ============================================================
-//  SOMALI POLICE FORCE — BRAND COLORS
+//  CRIME INTELLIGENCE PLATFORM — BRAND COLORS
 // ============================================================
 // Primary navy (sampled from the official SPF logo)
 const SPF_NAVY      = '#1B3A6B';

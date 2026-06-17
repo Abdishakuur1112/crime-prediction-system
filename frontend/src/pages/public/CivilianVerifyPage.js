@@ -143,7 +143,7 @@ export default function CivilianVerifyPage() {
       <Container maxWidth="xs">
         <Paper elevation={8} sx={{ p: 4, borderRadius: 3 }}>
           <Stack alignItems="center" spacing={1} sx={{ mb: 3 }}>
-            <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 56, height: 56, objectFit: 'contain' }} />
+            <Box component="img" src="/cip_logo.png" alt="CIP" sx={{ width: 56, height: 56, objectFit: 'contain' }} />
             <SmsIcon sx={{ fontSize: 32, color: '#0d1b2a' }} />
             <Typography variant="h5" fontWeight={700} textAlign="center">
               Xaqiiji Lambarkaaga

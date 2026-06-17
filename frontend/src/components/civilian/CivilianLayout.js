@@ -62,7 +62,7 @@ export default function CivilianLayout() {
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: NAVY, color: 'white' }}>
       {/* Brand */}
       <Box sx={{ p: 2.5, display: 'flex', alignItems: 'center', gap: 1.5 }}>
-        <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 42, height: 42, objectFit: 'contain' }} />
+        <Box component="img" src="/cip_logo.png" alt="CIP" sx={{ width: 42, height: 42, objectFit: 'contain' }} />
         <Box>
           <Typography variant="subtitle1" fontWeight={700} lineHeight={1.1}>
             SPF Portal

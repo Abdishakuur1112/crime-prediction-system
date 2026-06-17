@@ -179,7 +179,7 @@ const OfficerPerformancePage = () => {
       ) : (
         <Card>
           <TableContainer>
-            <Table size="small">
+            <Table size="small" sx={{ minWidth: 650 }}>
               <TableHead>
                 <TableRow sx={{ '& th': { fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', color: 'text.secondary' } }}>
                   <TableCell />

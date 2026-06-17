@@ -220,6 +220,12 @@ const createReport = async (req, res) => {
         if (cluster) {
           await notificationService.notifyCluster(cluster, io);
         }
+
+        // 3b. v78: dangerous crime-type repeat detection
+        const typeCluster = await analysisService.detectTypeCluster(newReport.district_id);
+        if (typeCluster) {
+          await notificationService.notifyTypeCluster(typeCluster, io);
+        }
       } catch (err) {
         console.error('Background processing error:', err.message);
       }

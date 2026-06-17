@@ -2,7 +2,7 @@ const router = require('express').Router();
 const {
   getRiskLevels, getHotspots, getPeakHours, getPredictedCrimeTypes,
   runPredictions, immediateReport, historicalReport, predictionReport,
-  dashboardMetrics, officerDashboard
+  dashboardMetrics, officerDashboard, dailyTrend
 } = require('../controllers/predictionsController');
 const { exportReportPDF } = require('../controllers/pdfController');
 const { authenticate, adminOnly } = require('../middleware/auth');
@@ -18,6 +18,7 @@ router.post('/predictions/run', adminOnly, runPredictions);
 
 // Analytics
 router.get('/analytics/dashboard', dashboardMetrics);
+router.get('/analytics/daily-trend', dailyTrend);
 router.get('/analytics/officer-dashboard', officerDashboard);
 router.get('/analytics/immediate', immediateReport);
 router.get('/analytics/historical', historicalReport);

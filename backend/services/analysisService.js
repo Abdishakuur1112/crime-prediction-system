@@ -569,9 +569,19 @@ const AI_ENGINE_URL = process.env.AI_ENGINE_URL || 'http://localhost:5001';
 
 // Cluster detection threshold: how many P2/P3 incidents in the same district
 // within the time window triggers a "crime cluster" alert.
-// (Lower this for testing/demos with little data.)
-const CLUSTER_THRESHOLD = 10;
+const CLUSTER_THRESHOLD = 3;
 const CLUSTER_WINDOW_HOURS = 24;
+
+// v78: crime-type cluster — if the SAME dangerous crime type recurs in a
+// district within the window, raise a dedicated alert.
+const TYPE_CLUSTER_THRESHOLD = 3;
+// Somali keywords for the dangerous crime types we track for repeats.
+const DANGEROUS_TYPE_KEYWORDS = {
+  dil: ['dil', 'dilis', 'dhimasho', 'murder', 'homicide', 'gacan ku dhiigle'],
+  kufsi: ['kufsi', 'kufsasho', 'rape'],
+  qarax: ['qarax', 'bambo', 'explosion', 'bomb', 'ied'],
+  afduub: ['afduub', 'afduubasho', 'kidnap', 'kidnapping', 'la afduubtay'],
+};
 
 /**
  * Trigger AI engine to auto-analyze after a new report is submitted.
@@ -647,11 +657,67 @@ const detectCluster = async (districtId) => {
   }
 };
 
+/**
+ * v78: Detect a recurring DANGEROUS crime type in a district.
+ * If the same tracked type (dil/kufsi/qarax/afduub) occurs
+ * TYPE_CLUSTER_THRESHOLD+ times within the window → return cluster info.
+ */
+const detectTypeCluster = async (districtId) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT cr.id, COALESCE(ct.name, cr.crime_type_text) AS crime_type,
+              cr.occurred_at
+       FROM crime_reports cr
+       LEFT JOIN crime_types ct ON cr.crime_type_id = ct.id
+       WHERE cr.district_id = ?
+         AND cr.occurred_at >= NOW() - INTERVAL ? HOUR`,
+      [districtId, CLUSTER_WINDOW_HOURS]
+    );
+
+    // Bucket reports into our tracked dangerous types by keyword match
+    const counts = {};
+    for (const r of rows) {
+      const txt = (r.crime_type || '').toLowerCase();
+      for (const [type, keywords] of Object.entries(DANGEROUS_TYPE_KEYWORDS)) {
+        if (keywords.some(k => txt.includes(k))) {
+          counts[type] = (counts[type] || 0) + 1;
+          break;
+        }
+      }
+    }
+
+    // Find any tracked type that crossed the threshold
+    const triggered = Object.entries(counts)
+      .filter(([, c]) => c >= TYPE_CLUSTER_THRESHOLD)
+      .sort((a, b) => b[1] - a[1]);
+
+    if (triggered.length === 0) return null;
+
+    const [districtRows] = await pool.query('SELECT name FROM districts WHERE id = ?', [districtId]);
+    const [topType, topCount] = triggered[0];
+
+    return {
+      is_type_cluster: true,
+      district_id: districtId,
+      district_name: districtRows[0]?.name || 'Unknown',
+      crime_type: topType,
+      incident_count: topCount,
+      window_hours: CLUSTER_WINDOW_HOURS,
+      all_triggered: triggered.map(([t, c]) => ({ crime_type: t, count: c })),
+    };
+  } catch (error) {
+    console.error('Type-cluster detection error:', error.message);
+    return null;
+  }
+};
+
 module.exports = {
   triggerAutoAnalysis,
   predictSeverityFromText,
   SEVERITY_KEYWORDS,
   detectCluster,
+  detectTypeCluster,
   CLUSTER_THRESHOLD,
+  TYPE_CLUSTER_THRESHOLD,
   CLUSTER_WINDOW_HOURS,
 };

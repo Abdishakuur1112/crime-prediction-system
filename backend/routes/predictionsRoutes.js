@@ -5,8 +5,12 @@ const { authenticate } = require('../middleware/auth');
 const { pool } = require('../config/database');
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || 'http://localhost:5001';
+const predictionsController = require('../controllers/predictionsController');
 
 router.use(authenticate);
+
+// v78: active crime clusters for the tactical map
+router.get('/active-clusters', predictionsController.getActiveClusters);
 
 // ============================================================
 // GET /api/predictions/risk-levels  (district risk scores)

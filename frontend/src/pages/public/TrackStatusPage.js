@@ -101,7 +101,7 @@ const TrackStatusPage = () => {
           textAlign: 'center',
         }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
-            <Box component="img" src="/spf_logo.png" alt="SPF" sx={{ width: 50, height: 50 }} />
+            <Box component="img" src="/cip_logo.png" alt="CIP" sx={{ width: 50, height: 50 }} />
             <Box sx={{ textAlign: 'left' }}>
               <Typography variant="h6" sx={{ fontWeight: 600 }}>Track Your Report</Typography>
               <Typography sx={{ fontSize: 11, letterSpacing: 1.5, color: SPF_GOLD }}>

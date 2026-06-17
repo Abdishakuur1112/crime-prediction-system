@@ -142,7 +142,7 @@ const notifyNewReport = async (report, io) => {
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
           <div style="background: #991B1B; color: white; padding: 20px; border-radius: 8px 8px 0 0;">
             <h2 style="margin: 0;">🚨 P1 Critical Incident Alert</h2>
-            <p style="margin: 4px 0 0; opacity: 0.9; font-size: 12px;">Crime Intelligence Platform · Somali Police Force</p>
+            <p style="margin: 4px 0 0; opacity: 0.9; font-size: 12px;">Crime Intelligence Platform</p>
           </div>
           <div style="background: white; padding: 20px; border: 1px solid #DDE5EF; border-top: none; border-radius: 0 0 8px 8px;">
             <p style="font-size: 16px; color: #DC2626; font-weight: 500;">Report Code: ${report.report_code}</p>
@@ -236,7 +236,7 @@ const notifyCluster = async (cluster, io) => {
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
           <div style="background: #D97706; color: white; padding: 20px; border-radius: 8px 8px 0 0;">
             <h2 style="margin: 0;">⚠️ Crime Cluster Detected</h2>
-            <p style="margin: 4px 0 0; opacity: 0.9; font-size: 12px;">Crime Intelligence Platform · Somali Police Force</p>
+            <p style="margin: 4px 0 0; opacity: 0.9; font-size: 12px;">Crime Intelligence Platform</p>
           </div>
           <div style="background: white; padding: 20px; border: 1px solid #DDE5EF; border-top: none; border-radius: 0 0 8px 8px;">
             <p style="font-size: 15px;">A concentration of criminal activity has been detected by the AI system.</p>
@@ -281,4 +281,67 @@ const notifyCluster = async (cluster, io) => {
   console.log(`⚠️  CLUSTER alarm dispatched for ${cluster.district_name} (${cluster.incident_count} incidents)`);
 };
 
-module.exports = { sendSMS, sendEmail, notifyNewReport, notifyCluster };
+/**
+ * v78: Notify admins + district when a DANGEROUS crime type recurs.
+ * (dil / kufsi / qarax / afduub reaching the type threshold)
+ */
+const TYPE_LABELS = { dil: 'Dil (Murder)', kufsi: 'Kufsi (Rape)', qarax: 'Qarax (Explosion)', afduub: 'Afduub (Kidnapping)' };
+
+const notifyTypeCluster = async (cluster, io) => {
+  const label = TYPE_LABELS[cluster.crime_type] || cluster.crime_type;
+  const message = `🚨 DANGEROUS PATTERN: ${cluster.incident_count}x ${label} in ${cluster.district_name} within ${cluster.window_hours}h. Immediate attention required.`;
+
+  if (io) {
+    io.to('admins').emit('type_cluster_alert', { cluster, message, sound: true });
+    io.to(`district_${cluster.district_id}`).emit('type_cluster_alert', { cluster, message, sound: true });
+  }
+
+  const [admins] = await pool.query(
+    "SELECT id, full_name, email, phone FROM users WHERE role = 'admin' AND is_active = TRUE"
+  );
+
+  for (const admin of admins) {
+    await pool.query(
+      `INSERT INTO alerts (crime_report_id, recipient_user_id, message, alert_type, category, district_id, is_sent, sent_at)
+       VALUES (NULL, ?, ?, 'socket', 'cluster', ?, TRUE, NOW())`,
+      [admin.id, message, cluster.district_id]
+    );
+    if (admin.phone) {
+      const smsResult = await sendSMS(admin.phone, message);
+      await pool.query(
+        `INSERT INTO alerts (crime_report_id, recipient_user_id, message, alert_type, category, district_id, is_sent, sent_at)
+         VALUES (NULL, ?, ?, 'sms', 'cluster', ?, ?, ?)`,
+        [admin.id, message, cluster.district_id, smsResult.success, smsResult.success ? new Date() : null]
+      );
+    }
+    if (admin.email) {
+      const subject = `🚨 Dangerous Crime Pattern — ${cluster.district_name}`;
+      const html = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px;">
+          <div style="background: #991B1B; color: white; padding: 16px;">
+            <h2 style="margin: 0;">🚨 Dangerous Crime Pattern Detected</h2>
+          </div>
+          <div style="padding: 16px; border: 1px solid #eee;">
+            <p>A dangerous crime type is recurring in <strong>${cluster.district_name}</strong>:</p>
+            <table style="width: 100%; border-collapse: collapse;">
+              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Crime Type</td><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>${label}</strong></td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Occurrences</td><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>${cluster.incident_count}</strong></td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Time Window</td><td style="padding: 8px; border-bottom: 1px solid #eee;">Last ${cluster.window_hours} hours</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">District</td><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>${cluster.district_name}</strong></td></tr>
+            </table>
+            <p style="margin-top: 16px; color: #991B1B;"><strong>Recommendation:</strong> Deploy units immediately and prioritise investigation in ${cluster.district_name}.</p>
+          </div>
+        </div>`;
+      const emailResult = await sendEmail(admin.email, subject, html);
+      await pool.query(
+        `INSERT INTO alerts (crime_report_id, recipient_user_id, message, alert_type, category, district_id, is_sent, sent_at)
+         VALUES (NULL, ?, ?, 'email', 'cluster', ?, ?, ?)`,
+        [admin.id, message, cluster.district_id, emailResult.success, emailResult.success ? new Date() : null]
+      );
+    }
+  }
+
+  console.log(`🚨 TYPE-CLUSTER alarm: ${cluster.incident_count}x ${cluster.crime_type} in ${cluster.district_name}`);
+};
+
+module.exports = { sendSMS, sendEmail, notifyNewReport, notifyCluster, notifyTypeCluster };

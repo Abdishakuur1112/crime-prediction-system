@@ -174,7 +174,7 @@ const CommanderPerformancePage = () => {
       {/* Performance table */}
       <Card sx={{ borderRadius: 2, overflow: 'hidden' }}>
         <TableContainer>
-          <Table size="small">
+          <Table size="small" sx={{ minWidth: 650 }}>
             <TableHead>
               <TableRow sx={{ '& th': { fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', fontWeight: 600, bgcolor: '#F8FAFC' } }}>
                 <TableCell />
@@ -259,7 +259,7 @@ const CommanderPerformancePage = () => {
                             <Typography sx={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, color: 'text.secondary', mb: 1 }}>
                               Cases handled by {c.full_name}
                             </Typography>
-                            <Table size="small">
+                            <Table size="small" sx={{ minWidth: 650 }}>
                               <TableHead>
                                 <TableRow sx={{ '& th': { fontSize: 10, color: 'text.secondary', fontWeight: 600 } }}>
                                   <TableCell>Code</TableCell>

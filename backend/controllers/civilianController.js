@@ -144,7 +144,7 @@ exports.submitReport = async (req, res) => {
     // === Auto in-app welcome message ===
     await pool.query(
       `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_name, message)
-       VALUES (?, 'system', 'Somali Police Force',
+       VALUES (?, 'system', 'Crime Intelligence Platform',
         'Mahadsanid! Warbixintaada waa la helay. Police-ka ayaa baadhi doona arrintan. Submission code: ${code}')`,
       [result.insertId]
     );
@@ -574,7 +574,7 @@ exports.acceptCivilianReport = async (req, res) => {
     // ===== Status message to civilian =====
     await pool.query(
       `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
-       VALUES (?, 'system', ?, 'Somali Police Force', ?)`,
+       VALUES (?, 'system', ?, 'Crime Intelligence Platform', ?)`,
       [id, req.user.id, `Booliska ayaa hadda baadhayo arrintaada. Official report code: ${reportCode}`]
     );
 
@@ -603,6 +603,8 @@ exports.acceptCivilianReport = async (req, res) => {
         await notificationService.notifyNewReport(newReport, io);
         const cluster = await analysisService.detectCluster(cr.district_id);
         if (cluster) await notificationService.notifyCluster(cluster, io);
+        const typeCluster = await analysisService.detectTypeCluster(cr.district_id);
+        if (typeCluster) await notificationService.notifyTypeCluster(typeCluster, io);
       } catch (bgErr) {
         console.error('accept background processing error:', bgErr.message);
       }
@@ -648,7 +650,7 @@ exports.rejectCivilianReport = async (req, res) => {
 
     await pool.query(
       `INSERT INTO civilian_messages (civilian_report_id, sender_type, sender_user_id, sender_name, message)
-       VALUES (?, 'system', ?, 'Somali Police Force', ?)`,
+       VALUES (?, 'system', ?, 'Crime Intelligence Platform', ?)`,
       [id, req.user.id, `Warbixintaada lama qaadi karo. Sabab: ${reason || 'Not provided'}`]
     );
 

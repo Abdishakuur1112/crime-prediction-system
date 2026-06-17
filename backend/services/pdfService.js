@@ -24,7 +24,7 @@ const COLORS = {
   greenBg: '#F0FDF4',
 };
 
-const LOGO_PATH = path.join(__dirname, '../assets/spf_logo.png');
+const LOGO_PATH = path.join(__dirname, '../assets/cip_logo.png');
 
 const PIE_PALETTE = [COLORS.navy, COLORS.red, COLORS.amber, COLORS.green, COLORS.blue, COLORS.purple, COLORS.cyan];
 
@@ -203,7 +203,7 @@ function drawHeaderFooter(doc, pageNum) {
   } catch (e) { /* ignore */ }
   // Title text
   doc.fillColor(COLORS.white).font('Helvetica-Bold').fontSize(15)
-    .text('SOMALI POLICE FORCE', 105, 26);
+    .text('CRIME INTELLIGENCE PLATFORM', 105, 26);
   doc.font('Helvetica').fontSize(9)
     .text('Crime Intelligence Platform  -  Operations Command', 105, 46);
   // Classification (right)

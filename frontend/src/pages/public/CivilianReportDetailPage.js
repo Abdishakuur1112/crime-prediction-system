@@ -195,7 +195,7 @@ export default function CivilianReportDetailPage() {
                     bgcolor: isDark ? 'rgba(255,255,255,0.05)' : '#f4f6f8',
                   }}>
                     <Stack direction="row" justifyContent="space-between">
-                      <Typography variant="body2" fontWeight={700}>{police ? 'Somali Police Force' : 'Adiga'}</Typography>
+                      <Typography variant="body2" fontWeight={700}>{police ? 'Crime Intelligence Platform' : 'Adiga'}</Typography>
                       <Typography variant="caption" color="text.secondary">{fmt(m.created_at)}</Typography>
                     </Stack>
                     <Typography variant="body2" sx={{ mt: 0.5 }}>{m.message}</Typography>

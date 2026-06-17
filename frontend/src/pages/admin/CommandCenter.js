@@ -1,15 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { analyticsAPI, predictionsAPI, alertsAPI } from '../../services/api';
+import { analyticsAPI, predictionsAPI, alertsAPI, reportsAPI } from '../../services/api';
 import {
   Box, Card, Typography, Grid, Chip, Button, List, ListItem, ListItemText,
   Divider, CircularProgress, LinearProgress, IconButton, Tooltip,
+  Select, MenuItem, FormControl,
 } from '@mui/material';
 import {
   Warning, AccessTime, LocationOn, Refresh, ArrowForward, TrendingUp,
   TrendingDown, Schedule, CheckCircle, Cancel, ChevronRight, FiberManualRecord,
   Speed, Psychology, Whatshot, NotificationsActive,
 } from '@mui/icons-material';
+import {
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer,
+} from 'recharts';
+import { MapContainer, TileLayer, useMap } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import 'leaflet.heat';
 
 const severityColors = {
   P1: { bg: '#FEF2F2', color: '#991B1B', dot: '#DC2626' },
@@ -22,27 +30,69 @@ const riskColors = {
   CRITICAL: '#DC2626', HIGH: '#D97706', MEDIUM: '#2563EB', LOW: '#16A34A',
 };
 
+// v79: heatmap layer for the embedded command-center crime map
+const HeatLayer = ({ points }) => {
+  const map = useMap();
+  const layerRef = useRef(null);
+  useEffect(() => {
+    if (!map) return;
+    if (layerRef.current) { map.removeLayer(layerRef.current); layerRef.current = null; }
+    if (points.length > 0 && L.heatLayer) {
+      layerRef.current = L.heatLayer(points, {
+        radius: 28, blur: 20, maxZoom: 17,
+        gradient: { 0.2: '#3b82f6', 0.4: '#22c55e', 0.6: '#eab308', 0.8: '#f97316', 1.0: '#ef4444' },
+      }).addTo(map);
+    }
+    return () => { if (layerRef.current) { map.removeLayer(layerRef.current); layerRef.current = null; } };
+  }, [map, points]);
+  return null;
+};
+
+// keep the embedded map sized correctly
+const MapResizer = () => {
+  const map = useMap();
+  useEffect(() => {
+    const t = setTimeout(() => map.invalidateSize(), 200);
+    return () => clearTimeout(t);
+  }, [map]);
+  return null;
+};
+
 const CommandCenter = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [predictions, setPredictions] = useState([]);
   const [alerts, setAlerts] = useState([]);
+  const [trendData, setTrendData] = useState([]);
+  const [trendDays, setTrendDays] = useState(7);
+  const [heatReports, setHeatReports] = useState([]);
 
   const fetchData = async () => {
     try {
-      const [dashRes, riskRes, alertsRes] = await Promise.all([
+      const [dashRes, riskRes, alertsRes, repRes] = await Promise.all([
         analyticsAPI.dashboard(),
         predictionsAPI.riskLevels(),
         alertsAPI.list({ limit: 8 }),
+        reportsAPI.list({ limit: 200 }).catch(() => ({ data: { reports: [] } })),
       ]);
       setData(dashRes.data);
       setPredictions(riskRes.data.predictions);
       setAlerts(alertsRes.data.alerts || []);
+      setHeatReports(repRes.data.reports || []);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchTrend = async (days) => {
+    try {
+      const res = await analyticsAPI.dailyTrend(days);
+      setTrendData(res.data.series || []);
+    } catch (err) {
+      setTrendData([]);
     }
   };
 
@@ -51,6 +101,8 @@ const CommandCenter = () => {
     const interval = setInterval(fetchData, 30000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => { fetchTrend(trendDays); }, [trendDays]);
 
   if (loading) {
     return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}><CircularProgress /></Box>;
@@ -110,10 +162,81 @@ const CommandCenter = () => {
         ))}
       </Grid>
 
+      {/* v79: Daily incident trend + Crime heat map */}
+      <Grid container spacing={2} sx={{ mb: 3 }}>
+        <Grid item xs={12} md={6}>
+          <Card sx={{ p: 2, height: 400 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+              <Box>
+                <Typography sx={{ fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <TrendingUp sx={{ fontSize: 18 }} /> Daily incident trend
+                </Typography>
+                <Typography variant="caption" color="text.secondary">Reports per day</Typography>
+              </Box>
+              <FormControl size="small">
+                <Select value={trendDays} onChange={(e) => setTrendDays(e.target.value)} sx={{ fontSize: 13 }}>
+                  <MenuItem value={1}>Last 1 day</MenuItem>
+                  <MenuItem value={7}>Last 7 days</MenuItem>
+                  <MenuItem value={30}>Last 30 days</MenuItem>
+                  <MenuItem value={90}>Last 90 days</MenuItem>
+                </Select>
+              </FormControl>
+            </Box>
+            <ResponsiveContainer width="100%" height="88%">
+              <AreaChart data={trendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#2563EB" stopOpacity={0.35} />
+                    <stop offset="100%" stopColor="#2563EB" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 10 }} interval="preserveStartEnd" />
+                <YAxis tick={{ fontSize: 10 }} allowDecimals={false} />
+                <ReTooltip />
+                <Area type="monotone" dataKey="count" stroke="#2563EB" strokeWidth={2} fill="url(#trendFill)" name="Incidents" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </Card>
+        </Grid>
+
+        <Grid item xs={12} md={6}>
+          <Card sx={{ p: 0, height: 400, overflow: 'hidden' }}>
+            <Box sx={{ p: 2, pb: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Box>
+                <Typography sx={{ fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Whatshot sx={{ fontSize: 18 }} /> Crime heat map
+                </Typography>
+                <Typography variant="caption" color="text.secondary">Live incident density</Typography>
+              </Box>
+              <Button size="small" endIcon={<ArrowForward />} onClick={() => navigate('/admin/tactical-map')}>
+                Full map
+              </Button>
+            </Box>
+            <Box sx={{ height: 330 }}>
+              <MapContainer
+                center={[2.0469, 45.3182]} zoom={12}
+                style={{ height: '100%', width: '100%' }}
+                scrollWheelZoom={false}
+              >
+                <TileLayer url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" />
+                <MapResizer />
+                <HeatLayer points={heatReports
+                  .filter(r => r.latitude && r.longitude)
+                  .map(r => {
+                    const w = r.severity === 'P1' ? 1 : r.severity === 'P2' ? 0.75 : r.severity === 'P3' ? 0.5 : 0.3;
+                    return [parseFloat(r.latitude), parseFloat(r.longitude), w];
+                  })} />
+              </MapContainer>
+            </Box>
+          </Card>
+        </Grid>
+      </Grid>
+
+      {/* Three side-by-side panels */}
       <Grid container spacing={2}>
-        {/* Priority incidents */}
-        <Grid item xs={12} md={7}>
-          <Card sx={{ p: 0, height: '100%' }}>
+        <Grid item xs={12} md={4}>
+          <Card sx={{ p: 0, height: 440, display: 'flex', flexDirection: 'column' }}>
             <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', justifyContent: 'space-between' }}>
               <Box>
                 <Typography sx={{ fontSize: 14, fontWeight: 500 }}>Priority incidents</Typography>
@@ -123,7 +246,7 @@ const CommandCenter = () => {
                 View all
               </Button>
             </Box>
-            <List dense disablePadding>
+            <List dense disablePadding sx={{ overflowY: 'auto', flexGrow: 1 }}>
               {(data.recent_alerts || []).length === 0 && (
                 <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
                   <CheckCircle sx={{ fontSize: 40, opacity: 0.3, mb: 1 }} />
@@ -164,8 +287,8 @@ const CommandCenter = () => {
         </Grid>
 
         {/* Top risk districts */}
-        <Grid item xs={12} md={5}>
-          <Card sx={{ p: 0, height: '100%' }}>
+        <Grid item xs={12} md={4}>
+          <Card sx={{ p: 0, height: 440, display: 'flex', flexDirection: 'column' }}>
             <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', justifyContent: 'space-between' }}>
               <Box>
                 <Typography sx={{ fontSize: 14, fontWeight: 500 }}>
@@ -178,7 +301,7 @@ const CommandCenter = () => {
                 Details
               </Button>
             </Box>
-            <List dense disablePadding>
+            <List dense disablePadding sx={{ overflowY: 'auto', flexGrow: 1 }}>
               {predictions.slice(0, 5).map((p, i) => (
                 <React.Fragment key={p.id}>
                   {i > 0 && <Divider />}
@@ -230,8 +353,8 @@ const CommandCenter = () => {
         </Grid>
 
         {/* Live Alerts Feed — critical + cluster alerts */}
-        <Grid item xs={12}>
-          <Card sx={{ p: 0 }}>
+        <Grid item xs={12} md={4}>
+          <Card sx={{ p: 0, height: 440, display: 'flex', flexDirection: 'column' }}>
             <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', justifyContent: 'space-between' }}>
               <Box>
                 <Typography sx={{ fontSize: 14, fontWeight: 500 }}>
@@ -243,7 +366,7 @@ const CommandCenter = () => {
                 </Typography>
               </Box>
             </Box>
-            <List dense disablePadding>
+            <List dense disablePadding sx={{ overflowY: 'auto', flexGrow: 1 }}>
               {alerts.length === 0 && (
                 <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
                   <CheckCircle sx={{ fontSize: 40, opacity: 0.3, mb: 1 }} />

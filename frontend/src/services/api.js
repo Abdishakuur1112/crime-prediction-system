@@ -65,6 +65,7 @@ export const reportsAPI = {
 export const predictionsAPI = {
   riskLevels: () => api.get('/predictions/risk-levels'),
   hotspots: () => api.get('/predictions/hotspots'),
+  activeClusters: () => api.get('/predictions/active-clusters'),
   peakHours: () => api.get('/predictions/peak-hours'),
   crimeTypes: () => api.get('/predictions/crime-types'),
   run: () => api.post('/predictions/run'),
@@ -72,6 +73,7 @@ export const predictionsAPI = {
 
 export const analyticsAPI = {
   dashboard: () => api.get('/analytics/dashboard'),
+  dailyTrend: (days = 7) => api.get('/analytics/daily-trend', { params: { days } }),
   officerDashboard: () => api.get('/analytics/officer-dashboard'),
   immediate: () => api.get('/analytics/immediate'),
   historical: (days = 30) => api.get('/analytics/historical', { params: { days } }),

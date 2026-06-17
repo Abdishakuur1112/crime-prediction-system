@@ -593,8 +593,95 @@ const officerDashboard = async (req, res) => {
   });
 };
 
+/**
+ * v78: GET /api/predictions/active-clusters
+ * Returns districts currently in a cluster (count or dangerous-type repeat)
+ * so the tactical map can mark them with a warning zone.
+ */
+const getActiveClusters = async (req, res) => {
+  try {
+    const analysisService = require('../services/analysisService');
+    const [districts] = await pool.query(
+      `SELECT id, name AS district_name, center_latitude, center_longitude FROM districts`
+    );
+
+    const clusters = [];
+    for (const d of districts) {
+      if (d.center_latitude == null || d.center_longitude == null) continue;
+      const countCluster = await analysisService.detectCluster(d.id);
+      const typeCluster = await analysisService.detectTypeCluster(d.id);
+      if (countCluster || typeCluster) {
+        clusters.push({
+          district_id: d.id,
+          district_name: d.district_name,
+          latitude: d.center_latitude,
+          longitude: d.center_longitude,
+          count_cluster: countCluster ? {
+            incident_count: countCluster.incident_count,
+            window_hours: countCluster.window_hours,
+          } : null,
+          type_cluster: typeCluster ? {
+            crime_type: typeCluster.crime_type,
+            incident_count: typeCluster.incident_count,
+            all_triggered: typeCluster.all_triggered,
+          } : null,
+        });
+      }
+    }
+
+    res.json({ success: true, count: clusters.length, clusters });
+  } catch (err) {
+    console.error('getActiveClusters error:', err);
+    res.status(500).json({ success: false, message: 'Failed to fetch active clusters.' });
+  }
+};
+
+/**
+ * v79: GET /api/analytics/daily-trend?days=7
+ * Daily incident counts for the command-center trend chart.
+ */
+const dailyTrend = async (req, res) => {
+  try {
+    const days = Math.min(parseInt(req.query.days) || 7, 90);
+
+    const [rows] = await pool.query(
+      `SELECT DATE(occurred_at) AS day, COUNT(*) AS count
+       FROM crime_reports
+       WHERE occurred_at >= NOW() - INTERVAL ? DAY
+       GROUP BY DATE(occurred_at)
+       ORDER BY day ASC`,
+      [days]
+    );
+
+    // Fill missing days with 0 so the chart has a continuous axis
+    const map = {};
+    rows.forEach(r => {
+      const key = new Date(r.day).toISOString().slice(0, 10);
+      map[key] = r.count;
+    });
+
+    const series = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      series.push({
+        date: key,
+        label: d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+        count: map[key] || 0,
+      });
+    }
+
+    res.json({ success: true, days, series });
+  } catch (err) {
+    console.error('dailyTrend error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load daily trend.' });
+  }
+};
+
 module.exports = {
   getRiskLevels, getHotspots, getPeakHours, getPredictedCrimeTypes,
   runPredictions, immediateReport, historicalReport, predictionReport,
-  dashboardMetrics, officerDashboard
+  dashboardMetrics, officerDashboard, getActiveClusters, dailyTrend
 };

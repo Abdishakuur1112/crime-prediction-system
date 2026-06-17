@@ -22,13 +22,27 @@ const severityColors = {
   P1: '#DC2626', P2: '#D97706', P3: '#2563EB', P4: '#16A34A',
 };
 
-const createCustomIcon = (severity) => {
+const createCustomIcon = (severity, status) => {
   const color = severityColors[severity] || '#64748B';
+  // v78: resolved/transferred incidents render dimmed (still visible)
+  const s = (status || '').toLowerCase();
+  const isClosed = s === 'resolved' || s === 'closed';
+  const opacity = isClosed ? 0.35 : 1;
   return L.divIcon({
     className: 'custom-marker',
-    html: `<div style="background:${color};width:14px;height:14px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 2px ${color}66;"></div>`,
+    html: `<div style="background:${color};width:14px;height:14px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 2px ${color}66;opacity:${opacity};"></div>`,
     iconSize: [14, 14],
     iconAnchor: [7, 7],
+  });
+};
+
+// v78: large warning icon for an active cluster zone
+const createClusterIcon = () => {
+  return L.divIcon({
+    className: 'cluster-marker',
+    html: `<div style="display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:50%;background:#991B1B;border:3px solid white;box-shadow:0 0 0 4px #991B1B55, 0 2px 8px rgba(0,0,0,0.4);font-size:20px;">⚠️</div>`,
+    iconSize: [38, 38],
+    iconAnchor: [19, 19],
   });
 };
 
@@ -94,6 +108,7 @@ const HeatmapLayer = ({ points }) => {
 
 const TacticalMapPage = () => {
   const [reports, setReports] = useState([]);
+  const [activeClusters, setActiveClusters] = useState([]);
   const [hotspots, setHotspots] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showHeatmap, setShowHeatmap] = useState(true);
@@ -150,12 +165,14 @@ const TacticalMapPage = () => {
   useEffect(() => {
     const fetch = async () => {
       try {
-        const [rRes, hRes] = await Promise.all([
+        const [rRes, hRes, cRes] = await Promise.all([
           reportsAPI.list({ limit: 200 }),
           predictionsAPI.hotspots().catch(() => ({ data: { hotspots: [] } })),
+          predictionsAPI.activeClusters().catch(() => ({ data: { clusters: [] } })),
         ]);
         setReports(rRes.data.reports || []);
         setHotspots(hRes.data.hotspots || []);
+        setActiveClusters(cRes.data.clusters || []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -246,6 +263,11 @@ const TacticalMapPage = () => {
             <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
               <span>Hotspot zones:</span><strong>{hotspots.length}</strong>
             </Box>
+            {activeClusters.length > 0 && (
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 0.5, color: '#991B1B' }}>
+                <span>⚠️ Active clusters:</span><strong>{activeClusters.length}</strong>
+              </Box>
+            )}
           </Box>
 
           <Divider sx={{ my: 2 }} />
@@ -336,7 +358,7 @@ const TacticalMapPage = () => {
                     <Marker
                       key={r.id}
                       position={[parseFloat(r.latitude), parseFloat(r.longitude)]}
-                      icon={createCustomIcon(r.severity)}
+                      icon={createCustomIcon(r.severity, r.status)}
                     >
                       <Popup>
                         <Box sx={{ minWidth: 220 }}>
@@ -359,6 +381,50 @@ const TacticalMapPage = () => {
                       </Popup>
                     </Marker>
                   ))}
+
+                {/* v78: Active cluster zones (warning) */}
+                {activeClusters.filter(c => c.latitude && c.longitude).map(c => {
+                  const lat = parseFloat(c.latitude), lng = parseFloat(c.longitude);
+                  const isType = !!c.type_cluster;
+                  return (
+                    <React.Fragment key={`cluster-${c.district_id}`}>
+                      <Circle
+                        center={[lat, lng]}
+                        radius={1400}
+                        pathOptions={{
+                          color: '#991B1B', fillColor: '#991B1B',
+                          fillOpacity: 0.12, weight: 2, dashArray: '8 6',
+                        }}
+                      />
+                      <Marker position={[lat, lng]} icon={createClusterIcon()}>
+                        <Popup>
+                          <Box sx={{ minWidth: 220 }}>
+                            <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#991B1B', mb: 0.5 }}>
+                              ⚠️ ACTIVE CLUSTER — {c.district_name}
+                            </Typography>
+                            {c.count_cluster && (
+                              <Typography sx={{ fontSize: 12 }}>
+                                {c.count_cluster.incident_count} incidents in {c.count_cluster.window_hours}h
+                              </Typography>
+                            )}
+                            {isType && (
+                              <Box sx={{ mt: 0.5 }}>
+                                <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#991B1B' }}>
+                                  🚨 Dangerous pattern:
+                                </Typography>
+                                {c.type_cluster.all_triggered.map(t => (
+                                  <Typography key={t.crime_type} sx={{ fontSize: 11 }}>
+                                    • {t.count}× {t.crime_type}
+                                  </Typography>
+                                ))}
+                              </Box>
+                            )}
+                          </Box>
+                        </Popup>
+                      </Marker>
+                    </React.Fragment>
+                  );
+                })}
               </MapContainer>
             )}
           </Box>

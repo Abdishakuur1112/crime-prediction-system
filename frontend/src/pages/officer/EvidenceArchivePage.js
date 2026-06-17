@@ -148,7 +148,7 @@ const EvidenceArchivePage = () => {
           </Box>
         ) : (
           <TableContainer>
-            <Table size="small">
+            <Table size="small" sx={{ minWidth: 650 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>CASE</TableCell>
