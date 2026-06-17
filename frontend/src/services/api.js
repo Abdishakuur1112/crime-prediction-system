@@ -149,6 +149,7 @@ export const commanderAPI = {
   officerPerformance: (params) => api.get('/commander/officer-performance', { params }),
   officerPerformancePdf: (params) => api.get('/commander/officer-performance/pdf', { params, responseType: 'blob' }),
   officerPerformancePdfOne: (officerId, params = {}) => api.get('/commander/officer-performance/pdf', { params: { ...params, officer_id: officerId }, responseType: 'blob' }),
+  auditTrail: (params) => api.get('/commander/audit-trail', { params }),
   
   // Admin
   leaderboard: () => api.get('/commander/leaderboard'),

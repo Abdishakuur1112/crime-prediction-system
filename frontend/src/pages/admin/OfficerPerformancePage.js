@@ -1,7 +1,8 @@
 // ============================================================
 // OfficerPerformancePage.js (v76) — /admin/officer-performance
-// Admin only. Per-officer summary + expandable per-case audit
-// trail (action + duration between steps) + PDF export.
+// Admin only. Per-officer summary + expandable per-case list
+// (report code, severity, status, handling time).
+// Full audit trail now lives in the dedicated Audit Trail page.
 // ============================================================
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -61,7 +62,7 @@ const OfficerPerformancePage = () => {
   const [error, setError] = useState('');
   const [officers, setOfficers] = useState([]);
   const [expanded, setExpanded] = useState(null);
-  const [expandedCase, setExpandedCase] = useState(null);
+
   const [districtFilter, setDistrictFilter] = useState('all');
   const [downloading, setDownloading] = useState(false);
 
@@ -146,7 +147,7 @@ const OfficerPerformancePage = () => {
             <Speed color="primary" /> Officer Performance
           </Typography>
           <Typography sx={{ fontSize: 12, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-            Shaqada la qabtay · waqtiga · audit trail
+            Shaqada la qabtay · waqtiga · kiisaska
           </Typography>
         </Box>
         <Stack direction="row" spacing={1}>
@@ -198,7 +199,7 @@ const OfficerPerformancePage = () => {
                   <React.Fragment key={o.id}>
                     <TableRow hover sx={{ '& td': { borderBottom: expanded === o.id ? 'none' : undefined } }}>
                       <TableCell>
-                        <IconButton size="small" onClick={() => { setExpanded(expanded === o.id ? null : o.id); setExpandedCase(null); }}>
+                        <IconButton size="small" onClick={() => { setExpanded(expanded === o.id ? null : o.id); }}>
                           {expanded === o.id ? <ExpandLess /> : <ExpandMore />}
                         </IconButton>
                       </TableCell>
@@ -224,7 +225,7 @@ const OfficerPerformancePage = () => {
                       </TableCell>
                     </TableRow>
 
-                    {/* Expanded: cases + audit trail */}
+                    {/* Expanded: cases handled */}
                     <TableRow>
                       <TableCell colSpan={9} sx={{ py: 0, borderBottom: expanded === o.id ? undefined : 'none' }}>
                         <Collapse in={expanded === o.id} timeout="auto" unmountOnExit>
@@ -235,11 +236,9 @@ const OfficerPerformancePage = () => {
                               const sc = statusChip(c.status);
                               const sv = sevColor[c.severity] || { bg: '#F1F5F9', color: '#475569' };
                               const caseKey = `${o.id}-${c.report_code}`;
-                              const open = expandedCase === caseKey;
                               return (
                                 <Card key={caseKey} variant="outlined" sx={{ mb: 1, borderRadius: 2 }}>
-                                  <Box sx={{ p: 1.2, display: 'flex', alignItems: 'center', gap: 1, cursor: 'pointer' }}
-                                    onClick={() => setExpandedCase(open ? null : caseKey)}>
+                                  <Box sx={{ p: 1.2, display: 'flex', alignItems: 'center', gap: 1 }}>
                                     <Typography className="mono" sx={{ fontSize: 12, fontWeight: 600 }}>{c.report_code}</Typography>
                                     <Chip label={c.severity || '—'} size="small" sx={{ bgcolor: sv.bg, color: sv.color, fontSize: 9, height: 18, fontWeight: 600 }} />
                                     <Chip label={sc.label} size="small" sx={{ bgcolor: sc.bg, color: sc.color, fontSize: 9, height: 18, fontWeight: 600 }} />
@@ -247,41 +246,7 @@ const OfficerPerformancePage = () => {
                                     <Typography sx={{ fontSize: 11, color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                       <AccessTime sx={{ fontSize: 13 }} /> {fmtMin(c.handling_min)}
                                     </Typography>
-                                    {open ? <ExpandLess sx={{ fontSize: 18 }} /> : <ExpandMore sx={{ fontSize: 18 }} />}
                                   </Box>
-                                  <Collapse in={open} timeout="auto" unmountOnExit>
-                                    <Divider />
-                                    <Box sx={{ p: 1.5, bgcolor: 'action.hover' }}>
-                                      <Typography sx={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
-                                        Audit Trail
-                                      </Typography>
-                                      {c.trail.length === 0 ? (
-                                        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>No history.</Typography>
-                                      ) : c.trail.map((s, i) => (
-                                        <Box key={i} sx={{ display: 'flex', gap: 1.5, pb: i === c.trail.length - 1 ? 0 : 1.5 }}>
-                                          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', pt: 0.4 }}>
-                                            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#1E3A8A', flexShrink: 0 }} />
-                                            {i !== c.trail.length - 1 && <Box sx={{ width: 2, flexGrow: 1, minHeight: 18, bgcolor: 'divider', mt: 0.4 }} />}
-                                          </Box>
-                                          <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-                                            <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
-                                              {actionLabel[s.action_type] || s.action_type}
-                                              {s.to_status ? <Typography component="span" sx={{ fontSize: 11, color: 'text.secondary', fontWeight: 400 }}> → {s.to_status}</Typography> : null}
-                                            </Typography>
-                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                                              <Typography sx={{ fontSize: 10, color: 'text.secondary' }}>{fmtTime(s.at)}</Typography>
-                                              {s.actor && <Typography sx={{ fontSize: 10, color: 'text.disabled' }}>· {s.actor}</Typography>}
-                                              {s.duration_from_prev_min != null && (
-                                                <Chip icon={<SwapHoriz sx={{ fontSize: 11 }} />} label={`+${fmtMin(s.duration_from_prev_min)}`} size="small"
-                                                  sx={{ bgcolor: '#FEF9C3', color: '#854D0E', fontSize: 9, height: 16, '& .MuiChip-icon': { color: '#854D0E', ml: 0.3 } }} />
-                                              )}
-                                            </Box>
-                                            {s.comment && <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.3, fontStyle: 'italic' }}>"{s.comment}"</Typography>}
-                                          </Box>
-                                        </Box>
-                                      ))}
-                                    </Box>
-                                  </Collapse>
                                 </Card>
                               );
                             })}

@@ -59,6 +59,7 @@ const adminMenu = [
     { label: 'Evidence Archive', icon: <Inventory2 />, path: '/admin/evidence-archive' },
     { label: 'Commander Performance', icon: <Speed />, path: '/admin/commander-performance' },
     { label: 'Officer Performance', icon: <AssessmentIcon />, path: '/admin/officer-performance' },
+    { label: 'Audit Trail', icon: <History />, path: '/admin/audit-trail' },
     { label: 'Settings', icon: <Settings />, path: '/admin/settings' },
   ]},
 ];

@@ -1577,3 +1577,111 @@ exports.officerPerformancePdf = async (req, res) => {
     if (!res.headersSent) res.status(500).json({ success: false, message: 'Failed to generate PDF.' });
   }
 };
+
+// ===========================================================
+// GET /api/commander/audit-trail  (v83)
+// Admin only. Full case audit trail — all cases + case_history.
+// Filters: report_code (search), district_id, action_type, from/to date.
+// ===========================================================
+exports.getAuditTrail = async (req, res) => {
+  try {
+    const { search, district_id, action_type, from_date, to_date } = req.query;
+
+    // 1. Gather matching cases
+    const params = [];
+    let where = 'WHERE 1=1';
+    if (search) {
+      where += ' AND cr.report_code LIKE ?';
+      params.push(`%${search}%`);
+    }
+    if (district_id && district_id !== 'all') {
+      where += ' AND cr.district_id = ?';
+      params.push(district_id);
+    }
+    if (from_date) {
+      where += ' AND cr.occurred_at >= ?';
+      params.push(from_date + ' 00:00:00');
+    }
+    if (to_date) {
+      where += ' AND cr.occurred_at <= ?';
+      params.push(to_date + ' 23:59:59');
+    }
+
+    const [cases] = await pool.query(
+      `SELECT cr.id, cr.report_code, cr.severity, cr.status, cr.occurred_at,
+              cr.district_id, d.name AS district_name,
+              COALESCE(ct.name, cr.crime_type_text) AS crime_type
+       FROM crime_reports cr
+       LEFT JOIN districts d ON cr.district_id = d.id
+       LEFT JOIN crime_types ct ON cr.crime_type_id = ct.id
+       ${where}
+       ORDER BY cr.occurred_at DESC
+       LIMIT 300`,
+      params
+    );
+
+    if (cases.length === 0) {
+      return res.json({ success: true, cases: [] });
+    }
+
+    // 2. Gather history for those cases
+    const ids = cases.map(c => c.id);
+    let histParams = [ids];
+    let histActionFilter = '';
+    if (action_type && action_type !== 'all') {
+      histActionFilter = 'AND action_type = ?';
+      histParams.push(action_type);
+    }
+    const [history] = await pool.query(
+      `SELECT crime_report_id, actor_full_name, actor_role, action_type,
+              from_status, to_status, comment, created_at
+       FROM case_history
+       WHERE crime_report_id IN (?) ${histActionFilter}
+       ORDER BY created_at ASC`,
+      histParams
+    );
+
+    const byReport = {};
+    for (const h of history) {
+      (byReport[h.crime_report_id] = byReport[h.crime_report_id] || []).push(h);
+    }
+
+    // 3. Build per-case trail with durations
+    const result = cases.map(c => {
+      const steps = (byReport[c.id] || []).map((h, i, arr) => {
+        const prev = i > 0 ? arr[i - 1].created_at : null;
+        const dur = prev ? Math.round((new Date(h.created_at) - new Date(prev)) / 60000) : null;
+        return {
+          action_type: h.action_type,
+          actor: h.actor_full_name,
+          actor_role: h.actor_role,
+          from_status: h.from_status,
+          to_status: h.to_status,
+          comment: h.comment,
+          at: h.created_at,
+          duration_from_prev_min: dur,
+        };
+      });
+      return {
+        report_code: c.report_code,
+        severity: c.severity,
+        status: c.status,
+        district_name: c.district_name,
+        crime_type: c.crime_type,
+        occurred_at: c.occurred_at,
+        event_count: steps.length,
+        trail: steps,
+      };
+    });
+
+    // If filtering by action_type, hide cases with no matching events
+    const filtered = (action_type && action_type !== 'all')
+      ? result.filter(c => c.event_count > 0)
+      : result;
+
+    res.json({ success: true, cases: filtered });
+  } catch (err) {
+    console.error('getAuditTrail error:', err);
+    res.status(500).json({ success: false, message: 'Failed to load audit trail.' });
+  }
+};

@@ -9,6 +9,7 @@ import DashboardLayout from './components/layout/DashboardLayout';
 import CommandCenter from './pages/admin/CommandCenter';
 import ReportsPage from './pages/admin/ReportsPage';
 import OfficerPerformancePage from './pages/admin/OfficerPerformancePage';
+import AuditTrailPage from './pages/admin/AuditTrailPage';
 import TacticalMapPage from './pages/admin/TacticalMapPage';
 import AIPredictionsPage from './pages/admin/AIPredictionsPage';
 import PersonnelPage from './pages/admin/PersonnelPage';
@@ -122,6 +123,7 @@ function App() {
               <Route path="evidence-archive" element={<EvidenceArchivePage />} />
               <Route path="commander-performance" element={<CommanderPerformancePage />} />
               <Route path="officer-performance" element={<OfficerPerformancePage />} />
+              <Route path="audit-trail" element={<AuditTrailPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="send-order" element={<SendOrderPage />} />
               <Route path="messages" element={<ChatPage />} />

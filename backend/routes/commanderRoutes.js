@@ -22,6 +22,7 @@ router.post('/district-commanders/:id/reset-password', requireRoles('officer', '
 router.get('/team-performance', requireRoles('officer', 'admin'), cc.getCommanderPerformance);
 router.get('/officer-performance', requireRoles('admin', 'super_admin'), cc.getOfficerPerformance);
 router.get('/officer-performance/pdf', requireRoles('admin', 'super_admin'), cc.officerPerformancePdf);
+router.get('/audit-trail', requireRoles('admin'), cc.getAuditTrail);
 
 // Case history (audit trail) — accessible to officer/admin/super_admin
 router.get('/case-history/:reportId', cc.getCaseHistory);
