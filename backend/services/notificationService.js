@@ -150,12 +150,12 @@ const notifyNewReport = async (report, io) => {
               <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Crime Type</td><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>${report.crime_type_name}</strong></td></tr>
               <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Severity</td><td style="padding: 8px; border-bottom: 1px solid #eee;"><span style="background: #FEF2F2; color: #991B1B; padding: 2px 8px; border-radius: 3px;">${report.severity}</span></td></tr>
               <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">District</td><td style="padding: 8px; border-bottom: 1px solid #eee;">${report.district_name}${report.sector ? ' · ' + report.sector : ''}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Coordinates</td><td style="padding: 8px; border-bottom: 1px solid #eee; font-family: monospace;">${report.latitude}, ${report.longitude}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Reported By</td><td style="padding: 8px; border-bottom: 1px solid #eee;">${report.reported_by_name} (${report.reported_by_service_id})</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Time of Incident</td><td style="padding: 8px; border-bottom: 1px solid #eee;">${report.occurred_at}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Coordinates</td><td style="padding: 8px; border-bottom: 1px solid #eee; font-family: monospace;">${(report.latitude != null && report.longitude != null) ? `${report.latitude}, ${report.longitude}` : 'N/A'}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Reported By</td><td style="padding: 8px; border-bottom: 1px solid #eee;">${report.reported_by_name || 'Unknown'}${report.reported_by_service_id ? ` (${report.reported_by_service_id})` : ''}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #eee; color: #64748B;">Time of Incident</td><td style="padding: 8px; border-bottom: 1px solid #eee;">${report.occurred_at || 'N/A'}</td></tr>
             </table>
             <div style="background: #F8FAFC; padding: 12px; border-left: 3px solid #991B1B; margin-top: 16px; font-size: 13px;">
-              <strong>Description:</strong><br>${report.description}
+              <strong>Description:</strong><br>${report.description || 'N/A'}
             </div>
             <p style="font-size: 11px; color: #94A3B8; margin-top: 20px;">
               This is an automated alert. Log in to the Crime Intelligence Platform to dispatch units and update status.

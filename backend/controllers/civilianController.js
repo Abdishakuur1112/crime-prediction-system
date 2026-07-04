@@ -597,6 +597,11 @@ exports.acceptCivilianReport = async (req, res) => {
       crime_type_name: cr.crime_type,
       district_name: drow[0]?.name || 'Unknown',
       reported_by_name: req.user.full_name || 'Officer',
+      reported_by_service_id: req.user.service_id || 'N/A', // v88: was missing -> "(undefined)"
+      latitude: cr.latitude,        // v88
+      longitude: cr.longitude,      // v88
+      description: description,     // v88
+      occurred_at: cr.created_at,   // v88: civilian reports store incident time as created_at
     };
     (async () => {
       try {

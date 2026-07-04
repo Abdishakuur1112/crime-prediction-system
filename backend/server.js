@@ -25,6 +25,7 @@ const activityLogRoutes = require('./routes/activityLogRoutes');
 const civilianPublicRoutes = require('./routes/civilianPublicRoutes');
 const civilianRoutes = require('./routes/civilianRoutes');
 const commanderRoutes = require('./routes/commanderRoutes');
+const systemRoutes = require('./routes/systemRoutes'); // v87: email diagnostics
 
 // ========== App setup ==========
 const app = express();
@@ -67,6 +68,7 @@ app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/civilian-management', require('./routes/civilianManagementRoutes'));
 app.use('/api/civilian-reports', civilianRoutes);
 app.use('/api/commander', commanderRoutes);
+app.use('/api/system', systemRoutes); // v87: admin-only email diagnostics
 
 // analyticsRoutes is mounted at /api because the router internally
 // defines /analytics/* AND /predictions/* paths.
