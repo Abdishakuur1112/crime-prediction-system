@@ -1,18 +1,35 @@
-@"
+# ===== Dependencies =====
 node_modules/
 */node_modules/
+
+# ===== Python virtual environments =====
 ai-engine/venv/
 ai-engine/venvvenv/
+venv/
+.venv/
+env/
+
+# ===== Python cache =====
 **/__pycache__/
 *.pyc
+*.pyo
+
+# ===== Environment / secrets =====
 .env
 */.env
 .env.local
+
+# ===== Build output =====
 frontend/build/
+
+# ===== Runtime uploads =====
 backend/uploads/*
+
+# ===== Logs =====
 *.log
+
+# ===== Editors / OS =====
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
-"@ | Out-File -FilePath .gitignore -Encoding utf8
