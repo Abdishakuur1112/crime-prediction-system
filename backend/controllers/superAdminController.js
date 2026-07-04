@@ -118,7 +118,7 @@ exports.createUser = async (req, res) => {
     // Insert
     const [result] = await pool.query(
       `INSERT INTO users (
-        service_id, full_name, email, password, role, rank,
+        service_id, full_name, email, password, role, \`rank\`,
         district_id, phone, is_active,
         created_by_user_id, must_change_password
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, TRUE)`,
@@ -175,7 +175,7 @@ exports.updateUser = async (req, res) => {
       `UPDATE users SET
         full_name = COALESCE(?, full_name),
         email = COALESCE(?, email),
-        rank = COALESCE(?, rank),
+        \`rank\` = COALESCE(?, \`rank\`),
         district_id = COALESCE(?, district_id),
         phone = COALESCE(?, phone),
         is_active = COALESCE(?, is_active)

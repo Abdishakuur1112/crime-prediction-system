@@ -976,7 +976,7 @@ exports.createDistrictCommander = async (req, res) => {
     const hash = await bcrypt.hash(password, 10);
     const [result] = await pool.query(
       `INSERT INTO users (
-        service_id, full_name, email, password, role, rank,
+        service_id, full_name, email, password, role, \`rank\`,
         district_id, phone, is_active, is_available,
         created_by_user_id, must_change_password
       ) VALUES (?, ?, ?, ?, 'commander', ?, ?, ?, TRUE, TRUE, ?, TRUE)`,

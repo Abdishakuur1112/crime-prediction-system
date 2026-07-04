@@ -116,7 +116,7 @@ const createUser = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const [result] = await pool.query(
-      `INSERT INTO users (service_id, full_name, email, phone, password, role, rank, district_id)
+      `INSERT INTO users (service_id, full_name, email, phone, password, role, \`rank\`, district_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [service_id, full_name, email, phone, hashedPassword, role, rank, district_id || null]
     );
@@ -159,7 +159,7 @@ const updateUser = async (req, res) => {
     if (email !== undefined) { fields.push('email = ?'); values.push(email); }
     if (phone !== undefined) { fields.push('phone = ?'); values.push(phone); }
     if (role !== undefined) { fields.push('role = ?'); values.push(role); }
-    if (rank !== undefined) { fields.push('rank = ?'); values.push(rank); }
+    if (rank !== undefined) { fields.push('`rank` = ?'); values.push(rank); }
     if (district_id !== undefined) { fields.push('district_id = ?'); values.push(district_id); }
     if (is_active !== undefined) { fields.push('is_active = ?'); values.push(is_active); }
     if (password) {
